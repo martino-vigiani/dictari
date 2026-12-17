@@ -200,8 +200,7 @@ struct PillView: View {
     }
 
     private var orbArtwork: some View {
-        OrbView(levels: app.levels, isActive: app.state == .listening,
-                showsStop: app.state == .listening && app.pillPointerInside)
+        OrbArtwork()
             .frame(width: PillGeometry.orbWidth, height: PillGeometry.orbWidth)
             .contentShape(Circle())
             .accessibilityElement(children: .ignore)
@@ -622,5 +621,18 @@ private nonisolated struct PillMorphingSurface<Content: View>: View, Animatable 
                 }
                 #endif
             }
+    }
+}
+
+/// The orb disc in its own view, so the hover flag (`pillPointerInside`, flipped by the
+/// controller's boundary check) invalidates only this body and not the whole pill: read from
+/// `PillView.body` it re-evaluated the morphing shell and every state branch on each crossing.
+private struct OrbArtwork: View {
+    @Environment(AppCoordinator.self) private var app
+
+    var body: some View {
+        let listening = app.state == .listening
+        OrbView(levels: app.levels, isActive: listening,
+                showsStop: listening && app.pillPointerInside)
     }
 }

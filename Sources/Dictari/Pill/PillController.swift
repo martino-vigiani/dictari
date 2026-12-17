@@ -623,20 +623,24 @@ final class PillController {
         panel.setFrameOrigin(origin)
     }
 
-    /// Half-width of the pill currently drawn. The panel is transparent around it, so only this
-    /// value belongs in the cursor clamp; `PillGeometry` covers every visible state.
-    private var visibleHalfWidth: CGFloat {
-        visibleSize.width / 2
-    }
-
     private func cursorOrigin(mouse: NSPoint = NSEvent.mouseLocation) -> NSPoint {
-        let frame = targetScreen(mouse: mouse).visibleFrame
+        // Called once per display frame while following: the panel's own screen answers without
+        // the array `NSScreen.screens` allocates on every call, which is only needed when the
+        // pointer has crossed to another display.
+        let screen: NSScreen
+        if let current = panel?.screen, NSMouseInRect(mouse, current.frame, false) {
+            screen = current
+        } else {
+            screen = targetScreen(mouse: mouse)
+        }
+        let frame = screen.visibleFrame
         let pw = panelSize.width
         // Keep the drawn pill on screen; let the transparent panel run past the edge.
         let size = visibleSize
+        let halfWidth = size.width / 2
         let centerX = min(
-            max(mouse.x, frame.minX + visibleHalfWidth + 6),
-            frame.maxX - visibleHalfWidth - 6
+            max(mouse.x, frame.minX + halfWidth + 6),
+            frame.maxX - halfWidth - 6
         )
         let desiredCenterY = mouse.y + 24 + size.height / 2
         let centerY = min(
