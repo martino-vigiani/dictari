@@ -7,6 +7,7 @@ import SwiftUI
 
 struct AppearanceSettingsView: View {
     @Environment(AppCoordinator.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         @Bindable var settings = app.settings
@@ -75,15 +76,20 @@ struct AppearanceSettingsView: View {
                 .settingsSearchAnchor("appearance.indicatorPosition")
 
                 if settings.data.pillPosition == .cursor {
-                    SettingsCardDivider()
+                    // Divider and row enter as one block, like the other conditional rows in
+                    // Settings: without it they snapped in and pushed "Always show" down in a frame.
+                    VStack(spacing: 0) {
+                        SettingsCardDivider()
 
-                    SettingsRow("Show text after inserting",
-                                sublabel: "Near the cursor, the pill shows what you dictated for a few seconds") {
-                        Toggle("", isOn: $settings.data.showsTextNearCursor)
-                            .labelsHidden()
-                            .toggleStyle(MonoToggleStyle())
-                            .accessibilityLabel("Show text after inserting")
+                        SettingsRow("Show text after inserting",
+                                    sublabel: "Near the cursor, the pill shows what you dictated for a few seconds") {
+                            Toggle("", isOn: $settings.data.showsTextNearCursor)
+                                .labelsHidden()
+                                .toggleStyle(MonoToggleStyle())
+                                .accessibilityLabel("Show text after inserting")
+                        }
                     }
+                    .transition(.monoReveal(reduceMotion: reduceMotion))
                 }
 
                 SettingsCardDivider()
@@ -98,6 +104,9 @@ struct AppearanceSettingsView: View {
                 .onChange(of: settings.data.alwaysShowPill) { app.applySettings() }
                 .settingsSearchAnchor("appearance.alwaysShowIndicator")
             }
+            // Scoped to the Near Cursor switch so the reveal above (and the card growing under
+            // it) animates, while other setting changes in this card stay instant.
+            .monoAnimation(Motion.reveal, value: settings.data.pillPosition == .cursor)
             .settingsSearchAnchor("appearance.indicator")
         }
     }
