@@ -274,6 +274,8 @@ final class PillController {
             _ = coordinator.pillWritingVisible
             _ = coordinator.pillWritingExpanded
             _ = coordinator.conversationPillLayout
+            // The inserted-text receipt changes size without a state change of its own (setting, transcript).
+            _ = coordinator.insertedTranscriptVisible
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self else { return }
@@ -350,25 +352,12 @@ final class PillController {
     }
 
     private var visibleSize: CGSize {
-        if coordinator.pillWritingVisible {
-            return CGSize(width: PillGeometry.expandedTranscriptWidth,
-                          height: coordinator.pillWritingExpanded ? PillGeometry.expandedTranscriptHeight : PillGeometry.writingPromptHeight)
-        }
-        return CGSize(
-            width: PillGeometry.visibleWidth(
-                state: coordinator.state,
-                style: coordinator.settings.data.pillStyle,
-                isExpanded: coordinator.pillExpanded,
-                transcriptExpanded: coordinator.transcriptExpanded,
-                conversation: coordinator.conversationPillLayout
-            ),
-            height: PillGeometry.visibleHeight(
-                state: coordinator.state,
-                style: coordinator.settings.data.pillStyle,
-                idleMenuExpanded: coordinator.pillExpanded,
-                transcriptExpanded: coordinator.transcriptExpanded,
-                conversation: coordinator.conversationPillLayout
-            )
+        PillGeometry.visibleSize(
+            state: coordinator.state, style: coordinator.settings.data.pillStyle,
+            idleMenuExpanded: coordinator.pillExpanded, transcriptExpanded: coordinator.transcriptExpanded,
+            conversation: coordinator.conversationPillLayout,
+            insertedTranscript: coordinator.insertedTranscriptVisible,
+            writingVisible: coordinator.pillWritingVisible, writingExpanded: coordinator.pillWritingExpanded
         )
     }
 

@@ -92,6 +92,32 @@ enum PillGeometry {
         }
     }
 
+    /// The drawn size, for the view and the controller alike. Kept in one place because the
+    /// controller's hit area and clamp drifted from the view once (the inserted-text card).
+    static func visibleSize(
+        state: DictationState,
+        style: PillStyle,
+        idleMenuExpanded: Bool,
+        transcriptExpanded: Bool,
+        conversation: ConversationPillLayout,
+        insertedTranscript: Bool,
+        writingVisible: Bool,
+        writingExpanded: Bool
+    ) -> CGSize {
+        if writingVisible {
+            return CGSize(width: expandedTranscriptWidth,
+                          height: writingExpanded ? expandedTranscriptHeight : writingPromptHeight)
+        }
+        return CGSize(
+            width: visibleWidth(state: state, style: style, isExpanded: idleMenuExpanded,
+                                transcriptExpanded: transcriptExpanded, conversation: conversation,
+                                insertedTranscript: insertedTranscript),
+            height: visibleHeight(state: state, style: style, idleMenuExpanded: idleMenuExpanded,
+                                  transcriptExpanded: transcriptExpanded, conversation: conversation,
+                                  insertedTranscript: insertedTranscript)
+        )
+    }
+
     /// Match SwiftUI's edge alignment in AppKit coordinates. Anchoring inside a fixed host
     /// lets expansion grow away from the screen edge without a simultaneous window jump.
     static func visibleRect(size: CGSize, position: PillPosition) -> CGRect {

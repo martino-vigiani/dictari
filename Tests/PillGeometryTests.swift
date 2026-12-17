@@ -429,6 +429,21 @@ final class InsertedTranscriptPolicyTests: XCTestCase {
         }
     }
 
+    func testVisibleSizeCarriesTheReceiptForTheController() {
+        let size = PillGeometry.visibleSize(
+            state: .success(.inserted), style: .compact, idleMenuExpanded: false,
+            transcriptExpanded: false, conversation: .none, insertedTranscript: true,
+            writingVisible: false, writingExpanded: false)
+        XCTAssertEqual(size, CGSize(width: PillGeometry.transcriptWidth,
+                                    height: PillGeometry.collapsedTranscriptHeight))
+        let writing = PillGeometry.visibleSize(
+            state: .success(.inserted), style: .compact, idleMenuExpanded: false,
+            transcriptExpanded: false, conversation: .none, insertedTranscript: true,
+            writingVisible: true, writingExpanded: true)
+        XCTAssertEqual(writing, CGSize(width: PillGeometry.expandedTranscriptWidth,
+                                       height: PillGeometry.expandedTranscriptHeight))
+    }
+
     func testReceiptIsShorterThanTheClipboardCard() {
         XCTAssertLessThan(InsertedTranscriptPolicy.holdSeconds, TranscriptPillPolicy.collapsedHoldSeconds)
     }

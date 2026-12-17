@@ -68,19 +68,12 @@ struct PillView: View {
     }
 
     private var shellSize: CGSize {
-        if app.pillWritingVisible {
-            return CGSize(width: PillGeometry.expandedTranscriptWidth,
-                          height: app.pillWritingExpanded ? PillGeometry.expandedTranscriptHeight : PillGeometry.writingPromptHeight)
-        }
-        return CGSize(
-            width: PillGeometry.visibleWidth(state: app.state, style: app.settings.data.pillStyle,
-                                             isExpanded: app.pillExpanded, transcriptExpanded: app.transcriptExpanded,
-                                             conversation: app.conversationPillLayout,
-                                             insertedTranscript: app.insertedTranscriptVisible),
-            height: PillGeometry.visibleHeight(state: app.state, style: app.settings.data.pillStyle,
-                                               idleMenuExpanded: app.pillExpanded, transcriptExpanded: app.transcriptExpanded,
-                                               conversation: app.conversationPillLayout,
-                                               insertedTranscript: app.insertedTranscriptVisible)
+        PillGeometry.visibleSize(
+            state: app.state, style: app.settings.data.pillStyle,
+            idleMenuExpanded: app.pillExpanded, transcriptExpanded: app.transcriptExpanded,
+            conversation: app.conversationPillLayout,
+            insertedTranscript: app.insertedTranscriptVisible,
+            writingVisible: app.pillWritingVisible, writingExpanded: app.pillWritingExpanded
         )
     }
 

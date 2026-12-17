@@ -1,6 +1,6 @@
 # 002 — Dare al controller la misura vera della scheda «testo inserito»
 
-- **Status**: TODO
+- **Status**: DONE
 - **Commit**: 7bf2d82
 - **Severity**: HIGH
 - **Category**: Interruptibility / correttezza dell'interazione (hit area e clamp)
