@@ -40,7 +40,7 @@ final class PillGeometryTests: XCTestCase {
             switch style {
             case .compact: listeningWidth = PillGeometry.listeningWidth
             case .expanded: listeningWidth = PillGeometry.expandedListeningWidth
-            case .orb: listeningWidth = PillGeometry.listeningWidth
+            case .orb: listeningWidth = PillGeometry.orbWidth
             }
             XCTAssertEqual(
                 PillGeometry.visibleWidth(state: .listening, style: style, isExpanded: false),
@@ -138,7 +138,7 @@ final class PillGeometryTests: XCTestCase {
                     idleMenuExpanded: false,
                     transcriptExpanded: false
                 ),
-                PillGeometry.listeningHeight,
+                style == .orb ? PillGeometry.orbWidth : PillGeometry.listeningHeight,
                 "listening height mismatch for \(style)"
             )
 
@@ -374,5 +374,69 @@ final class PillGeometryTests: XCTestCase {
 
         let inside = CGRect(x: 100, y: 100, width: 62, height: 26)
         XCTAssertEqual(PillGeometry.clamp(inside, into: bounds, margin: 6), inside)
+    }
+}
+
+/// "Near Cursor" + "Show text after inserting": the inserted text is shown as a receipt.
+final class InsertedTranscriptPolicyTests: XCTestCase {
+
+    private func shows(
+        _ state: DictationState, position: PillPosition = .cursor, enabled: Bool = true,
+        transcript: String = "Ciao, ci vediamo domani.", writing: Bool = false
+    ) -> Bool {
+        InsertedTranscriptPolicy.shows(state: state, position: position, enabled: enabled,
+                                       transcript: transcript, writingVisible: writing)
+    }
+
+    func testInsertedTextIsShownNearTheCursor() {
+        XCTAssertTrue(shows(.success(.inserted)))
+        XCTAssertTrue(shows(.success(.pastedUnverified)))
+    }
+
+    func testOnlyNearTheCursorAndOnlyWhenEnabled() {
+        for position in PillPosition.allCases where position != .cursor {
+            XCTAssertFalse(shows(.success(.inserted), position: position), "\(position)")
+        }
+        XCTAssertFalse(shows(.success(.inserted), enabled: false))
+    }
+
+    func testOtherOutcomesKeepTheirOwnPresentation() {
+        XCTAssertFalse(shows(.success(.copiedToClipboard)))
+        XCTAssertFalse(shows(.success(.submitFailed)))
+        XCTAssertFalse(shows(.listening))
+        XCTAssertFalse(shows(.error("x")))
+        XCTAssertFalse(shows(.idle))
+    }
+
+    func testEmptyTranscriptOrWritingCardShowsNothing() {
+        XCTAssertFalse(shows(.success(.inserted), transcript: "  \n"))
+        XCTAssertFalse(shows(.success(.inserted), writing: true))
+    }
+
+    func testGeometryUsesTheTranscriptCard() {
+        for style in PillStyle.allCases {
+            XCTAssertEqual(PillGeometry.visibleWidth(state: .success(.inserted), style: style, isExpanded: false,
+                                                     insertedTranscript: true), PillGeometry.transcriptWidth)
+            XCTAssertEqual(PillGeometry.visibleHeight(state: .success(.pastedUnverified), style: style,
+                                                      idleMenuExpanded: false, transcriptExpanded: true,
+                                                      insertedTranscript: true), PillGeometry.expandedTranscriptHeight)
+            // Without the receipt the confirmations keep their small sizes.
+            XCTAssertEqual(PillGeometry.visibleWidth(state: .success(.inserted), style: style, isExpanded: false),
+                           PillGeometry.insertedWidth)
+            // The flag never resizes a state that cannot carry the receipt.
+            XCTAssertEqual(PillGeometry.visibleWidth(state: .success(.submitFailed), style: style, isExpanded: false,
+                                                     insertedTranscript: true), PillGeometry.submitFailedWidth)
+        }
+    }
+
+    func testReceiptIsShorterThanTheClipboardCard() {
+        XCTAssertLessThan(InsertedTranscriptPolicy.holdSeconds, TranscriptPillPolicy.collapsedHoldSeconds)
+    }
+
+    func testOlderSettingsDefaultToShowingTheText() throws {
+        var data = SettingsData()
+        data.showTextNearCursor = nil
+        let decoded = try JSONDecoder().decode(SettingsData.self, from: JSONEncoder().encode(data))
+        XCTAssertTrue(decoded.showsTextNearCursor)
     }
 }

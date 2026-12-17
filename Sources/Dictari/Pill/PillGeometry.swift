@@ -7,7 +7,7 @@ enum PillGeometry {
     static let expandedMenuWidth: CGFloat = 144
     static let orbWidth: CGFloat = 38
     /// Recording grows into an explicit three-part control: cancel, live feedback, finish.
-    /// Orb and compact share the same safe click targets; expanded adds transcript context.
+    /// Expanded adds transcript context. The orb stays a disc: a click finishes, Escape cancels.
     static let listeningWidth: CGFloat = 150
     static let expandedListeningWidth: CGFloat = 276
     static let listeningHeight: CGFloat = 40
@@ -37,7 +37,8 @@ enum PillGeometry {
         style: PillStyle,
         isExpanded: Bool,
         transcriptExpanded: Bool = false,
-        conversation: ConversationPillLayout = .none
+        conversation: ConversationPillLayout = .none,
+        insertedTranscript: Bool = false
     ) -> CGFloat {
         switch state {
         case .idle, .cancelled:
@@ -48,10 +49,12 @@ enum PillGeometry {
             switch style {
             case .compact: return listeningWidth
             case .expanded: return expandedListeningWidth
-            case .orb: return listeningWidth
+            case .orb: return orbWidth
             }
         case .transcribing:
             return style == .expanded ? expandedTranscribingWidth : transcribingWidth
+        case .success(let kind) where insertedTranscript && InsertedTranscriptPolicy.canShow(kind):
+            return transcriptExpanded ? expandedTranscriptWidth : transcriptWidth
         case .success(.inserted): return insertedWidth
         case .success(.pastedUnverified): return pastedUnverifiedWidth
         case .success(.submitFailed): return submitFailedWidth
@@ -66,7 +69,8 @@ enum PillGeometry {
         style: PillStyle,
         idleMenuExpanded: Bool,
         transcriptExpanded: Bool,
-        conversation: ConversationPillLayout = .none
+        conversation: ConversationPillLayout = .none,
+        insertedTranscript: Bool = false
     ) -> CGFloat {
         switch state {
         case .idle, .cancelled:
@@ -74,10 +78,12 @@ enum PillGeometry {
             return style == .orb ? orbWidth : 26
         case .listening:
             switch conversation {
-            case .none: return listeningHeight
+            case .none: return style == .orb ? orbWidth : listeningHeight
             case .compact: return conversationCompactHeight
             case .expanded: return expandedTranscriptHeight
             }
+        case .success(let kind) where insertedTranscript && InsertedTranscriptPolicy.canShow(kind):
+            return transcriptExpanded ? expandedTranscriptHeight : collapsedTranscriptHeight
         case .transcribing, .success(.inserted), .success(.pastedUnverified),
              .success(.submitFailed), .error:
             return 28
@@ -155,5 +161,31 @@ enum PillCursorFollowPolicy {
         case .success, .error: return false
         case .idle, .listening, .transcribing, .cancelled: return true
         }
+    }
+}
+
+/// "Near Cursor" with "Show text after inserting": a dictation that landed in the focused field
+/// still shows what was typed, in the transcript card, where the pill stopped. Inserting is
+/// unchanged; the card is a receipt, not a fallback, so it holds for less than the clipboard one.
+enum InsertedTranscriptPolicy {
+    static let holdSeconds: Double = 4
+
+    /// Only deliveries that put the text somewhere. The clipboard fallback already shows its card;
+    /// "Check, then Return" carries its own warning.
+    static func canShow(_ kind: DictationState.SuccessKind) -> Bool {
+        kind == .inserted || kind == .pastedUnverified
+    }
+
+    static func shows(
+        state: DictationState,
+        position: PillPosition,
+        enabled: Bool,
+        transcript: String,
+        writingVisible: Bool
+    ) -> Bool {
+        guard position == .cursor, enabled, !writingVisible,
+              !transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              case .success(let kind) = state else { return false }
+        return canShow(kind)
     }
 }

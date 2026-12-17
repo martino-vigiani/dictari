@@ -47,6 +47,15 @@ enum DictationState: Equatable, Sendable {
         default: return false
         }
     }
+
+    /// States that can carry the transcript card (the clipboard fallback, or the inserted-text
+    /// receipt near the cursor). Hover-to-hold survives only within one of these.
+    var isTranscriptCardCandidate: Bool {
+        switch self {
+        case .success(.copiedToClipboard), .success(.inserted), .success(.pastedUnverified): return true
+        default: return false
+        }
+    }
 }
 
 /// State of the active transcription model (download / load).
@@ -1232,6 +1241,13 @@ struct SettingsData: Codable, Equatable, Sendable {
     var alwaysShowPill = true
     /// User-dragged pill origin (screen coords). Overrides `pillPosition` once set.
     var pillCustomOrigin: CGPoint? = nil
+    /// "Near Cursor" only: after inserting, show the dictated text in the pill where it stopped
+    /// (see `InsertedTranscriptPolicy`). Optional so older settings decode; `nil` means on.
+    var showTextNearCursor: Bool?
+    var showsTextNearCursor: Bool {
+        get { showTextNearCursor ?? true }
+        set { showTextNearCursor = newValue }
+    }
     // Optional additions keep existing settings files decodable.
     var applicationLanguages: [String: String]?
     var applicationNames: [String: String]?

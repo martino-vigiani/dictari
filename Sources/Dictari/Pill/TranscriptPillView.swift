@@ -1,12 +1,16 @@
 import AppKit
 import SwiftUI
 
-/// Clipboard fallback only. Value inputs keep this view previewable without starting dictation.
+/// The clipboard fallback, and near the cursor the receipt of text already inserted
+/// (`wasInserted`). Value inputs keep this view previewable without starting dictation.
 struct TranscriptPillView: View {
     let transcript: String
     /// Unsure words, dotted-underlined. nil (the default) renders the plain transcript.
     var uncertainSpans: [UncertainSpan]? = nil
     let isExpanded: Bool
+    /// The text is already in the focused field: no Improve (it would only rewrite a copy), and
+    /// the labels stop saying "copied".
+    var wasInserted = false
     let onImprove: () -> Void
     let onCopy: () -> Void
     let onToggleExpansion: () -> Void
@@ -34,20 +38,22 @@ struct TranscriptPillView: View {
                         collapsedPreview(showsExpansionHint: true)
                     }
                     .buttonStyle(TranscriptPreviewButtonStyle())
-                    .accessibilityLabel("Expand copied transcript")
+                    .accessibilityLabel(wasInserted ? "Expand inserted transcript" : "Expand copied transcript")
                     .accessibilityHint("Shows the full transcript")
                     .help("Expand transcript")
                 } else {
                     collapsedPreview(showsExpansionHint: false)
                         .accessibilityElement(children: .ignore)
-                        .accessibilityLabel("Transcript copied to clipboard")
+                        .accessibilityLabel(wasInserted ? "Transcript inserted" : "Transcript copied to clipboard")
                 }
 
-                Button(action: onImprove) { Image(systemName: "text.badge.checkmark") }
-                    .buttonStyle(TranscriptActionButtonStyle())
-                    .accessibilityLabel("Improve transcript")
-                    .help("Correct or rewrite with Apple Intelligence")
-                    .disabled(transcript.isEmpty)
+                if !wasInserted {
+                    Button(action: onImprove) { Image(systemName: "text.badge.checkmark") }
+                        .buttonStyle(TranscriptActionButtonStyle())
+                        .accessibilityLabel("Improve transcript")
+                        .help("Correct or rewrite with Apple Intelligence")
+                        .disabled(transcript.isEmpty)
+                }
 
                 Button(action: copyTranscript) {
                     Image(systemName: copyConfirmed ? "checkmark" : "doc.on.doc")
@@ -63,7 +69,8 @@ struct TranscriptPillView: View {
                 Button(action: onClose) { Image(systemName: "xmark") }
                     .buttonStyle(TranscriptActionButtonStyle())
                     .accessibilityLabel("Close")
-                    .accessibilityHint("Dismisses the copied transcript. It stays on the clipboard.")
+                    .accessibilityHint(wasInserted ? "Dismisses the transcript"
+                                       : "Dismisses the copied transcript. It stays on the clipboard.")
                     .help("Close (Esc)")
             }
             .padding(.horizontal, 12)

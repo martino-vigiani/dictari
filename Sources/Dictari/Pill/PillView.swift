@@ -13,7 +13,7 @@ struct PillView: View {
     @Environment(AppCoordinator.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    /// The orb replaces the idle/listening capsule; result and error states keep their text.
+    /// The orb replaces the idle and listening capsule; result and error states keep their text.
     private var isOrb: Bool { app.settings.data.pillStyle == .orb }
     private var isExpandedStyle: Bool { app.settings.data.pillStyle == .expanded }
 
@@ -54,11 +54,13 @@ struct PillView: View {
             else { idlePill }
         case .listening:
             if app.conversationPillLayout != .none { conversationCard }
+            else if isOrb { orbPill }
             else { listeningPill }
         case .transcribing:
             dotsPill
         case .success(let kind):
             if app.pillWritingVisible { WritingPillView() }
+            else if app.insertedTranscriptVisible { insertedTranscriptCard }
             else { successPill(kind) }
         case .error(let message):
             errorPill(message)
@@ -73,10 +75,12 @@ struct PillView: View {
         return CGSize(
             width: PillGeometry.visibleWidth(state: app.state, style: app.settings.data.pillStyle,
                                              isExpanded: app.pillExpanded, transcriptExpanded: app.transcriptExpanded,
-                                             conversation: app.conversationPillLayout),
+                                             conversation: app.conversationPillLayout,
+                                             insertedTranscript: app.insertedTranscriptVisible),
             height: PillGeometry.visibleHeight(state: app.state, style: app.settings.data.pillStyle,
                                                idleMenuExpanded: app.pillExpanded, transcriptExpanded: app.transcriptExpanded,
-                                               conversation: app.conversationPillLayout)
+                                               conversation: app.conversationPillLayout,
+                                               insertedTranscript: app.insertedTranscriptVisible)
         )
     }
 
@@ -102,6 +106,7 @@ struct PillView: View {
         case .transcribing: return "processing"
         case .success(let kind):
             if app.pillWritingVisible { return "writing" }
+            if app.insertedTranscriptVisible { return "transcript" }
             switch kind {
             case .inserted: return "inserted"
             case .pastedUnverified: return "pasted"
@@ -170,9 +175,13 @@ struct PillView: View {
     /// exactly like the capsule, so the Dynamic-Island menu is still reachable.
     @ViewBuilder private var orbPill: some View {
         if app.state.isActive {
+            // No ✕ on a disc: Escape cancels, as it does in every style.
             Button { app.stopDictation() } label: { orbArtwork }
                 .buttonStyle(PillMenuButtonStyle())
-                .accessibilityLabel("Stop Recording")
+                .accessibilityLabel("Finish Dictation")
+                .accessibilityHint("Stops recording and transcribes")
+                .accessibilityAction(named: Text("Cancel Dictation")) { app.cancelDictation() }
+                .help("Finish (click) · Cancel (Esc)")
         } else {
             Button { app.togglePillMenu() } label: { orbArtwork }
                 .buttonStyle(PillMenuButtonStyle())
@@ -377,6 +386,20 @@ struct PillView: View {
             )
                 .accessibilityElement(children: .ignore)
             .accessibilityLabel(app.isRevising ? "Revising text on your Mac" : "Transcribing")
+    }
+
+    /// Near the cursor, the text that was just inserted, where the pill stopped.
+    private var insertedTranscriptCard: some View {
+        TranscriptPillView(
+            transcript: app.lastTranscript,
+            uncertainSpans: app.lastTranscriptUncertainty?.spans(for: app.lastTranscript),
+            isExpanded: app.transcriptExpanded,
+            wasInserted: true,
+            onImprove: {},
+            onCopy: app.copyLastTranscriptFromPill,
+            onToggleExpansion: app.toggleTranscriptExpansion,
+            onClose: app.dismissCopiedPill
+        )
     }
 
     private func successPill(_ kind: DictationState.SuccessKind) -> some View {

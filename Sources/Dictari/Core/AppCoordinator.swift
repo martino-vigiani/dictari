@@ -208,6 +208,28 @@ final class AppCoordinator {
 
     /// Last successful transcript — shown in the pill when `showTranscriptPreview` is on.
     private(set) var lastTranscript = ""
+
+    /// "Near Cursor": the text just inserted is shown in the pill's transcript card.
+    var insertedTranscriptVisible: Bool {
+        InsertedTranscriptPolicy.shows(
+            state: state,
+            position: settings.data.pillPosition,
+            enabled: settings.data.showsTextNearCursor,
+            transcript: lastTranscript,
+            writingVisible: pillWritingVisible
+        )
+    }
+
+    /// The transcript card is on screen: the clipboard fallback, or the inserted-text receipt.
+    /// Copy, Expand, Close and hover-to-hold apply to both.
+    var transcriptCardVisible: Bool {
+        state == .success(.copiedToClipboard) || insertedTranscriptVisible
+    }
+
+    private func transcriptCardHoldSeconds() -> Double {
+        if insertedTranscriptVisible, !transcriptExpanded { return InsertedTranscriptPolicy.holdSeconds }
+        return TranscriptPillPolicy.holdSeconds(transcriptExpanded: transcriptExpanded)
+    }
     /// Unsure words of `lastTranscript` for the copied pill. Keyed by the text they index, so a
     /// stale value is ignored rather than painted onto a different transcript.
     private(set) var lastTranscriptUncertainty: UncertainTranscript?
@@ -2206,7 +2228,7 @@ final class AppCoordinator {
 
     private func setState(_ new: DictationState) {
         scheduledTransitionGate.invalidate()
-        if new != .success(.copiedToClipboard) { copiedPillHoverPaused = false }
+        if new != state || !new.isTranscriptCardCandidate { copiedPillHoverPaused = false }
         if new != state || new != .success(.copiedToClipboard) {
             transcriptExpanded = false
         }
@@ -2234,7 +2256,9 @@ final class AppCoordinator {
         if pillWritingVisible {
             if kind == .inserted { pillWritingStatus = Self.writingStatusInserted }
         } else {
-            scheduleHide(after: SuccessFeedbackTiming.hideDelay(for: kind))
+            scheduleHide(after: insertedTranscriptVisible
+                ? InsertedTranscriptPolicy.holdSeconds
+                : SuccessFeedbackTiming.hideDelay(for: kind))
         }
     }
 
@@ -2251,7 +2275,7 @@ final class AppCoordinator {
 
     /// The copied pill's ✕ and Escape. Hides immediately through the normal exit path.
     func dismissCopiedPill() {
-        guard state == .success(.copiedToClipboard) else { return }
+        guard transcriptCardVisible else { return }
         copiedPillHoverPaused = false
         pillRefinement.cancel()
         scheduleHide(after: 0)
@@ -2261,7 +2285,7 @@ final class AppCoordinator {
     /// copied pill pauses its auto-hide so Copy/Expand/Close stay reachable; leaving re-arms it.
     func pillPointerDidChange(inside: Bool) {
         switch TranscriptPillPolicy.hoverAction(
-            isCopiedState: state == .success(.copiedToClipboard),
+            isCopiedState: transcriptCardVisible,
             writingVisible: pillWritingVisible,
             pointerInside: inside,
             pausedByHover: copiedPillHoverPaused
@@ -2271,9 +2295,7 @@ final class AppCoordinator {
             hideTask?.cancel()
         case .resume:
             copiedPillHoverPaused = false
-            scheduleHide(after: TranscriptPillPolicy.holdSeconds(
-                transcriptExpanded: transcriptExpanded
-            ))
+            scheduleHide(after: transcriptCardHoldSeconds())
         case .none:
             break
         }
@@ -2327,7 +2349,7 @@ final class AppCoordinator {
     /// The fallback already owns a clipboard copy, but an explicit repeat action gives the user
     /// visible certainty and also recovers from another app replacing the pasteboard meanwhile.
     func copyLastTranscriptFromPill() {
-        guard state == .success(.copiedToClipboard), !lastTranscript.isEmpty else { return }
+        guard transcriptCardVisible, !lastTranscript.isEmpty else { return }
         guard writeClipboard(lastTranscript) else {
             setState(.error(String(localized: "Copy failed — transcript remains in History", comment: "Pill error")))
             pill.show()
@@ -2337,7 +2359,7 @@ final class AppCoordinator {
         // The click itself happens under the pointer; keep the hover pause rather than
         // starting a countdown the user is still inside.
         guard !copiedPillHoverPaused else { return }
-        scheduleHide(after: TranscriptPillPolicy.holdSeconds(transcriptExpanded: transcriptExpanded))
+        scheduleHide(after: transcriptCardHoldSeconds())
     }
 
     /// The conversation card's Copy: the whole conversation's unpasted text, not one segment.
@@ -2347,11 +2369,11 @@ final class AppCoordinator {
     }
 
     func toggleTranscriptExpansion() {
-        guard state == .success(.copiedToClipboard),
+        guard transcriptCardVisible,
               TranscriptPillPolicy.canExpand(lastTranscript) else { return }
         transcriptExpanded.toggle()
         guard !copiedPillHoverPaused else { return }
-        scheduleHide(after: TranscriptPillPolicy.holdSeconds(transcriptExpanded: transcriptExpanded))
+        scheduleHide(after: transcriptCardHoldSeconds())
     }
 
     private func scheduleHide(after delay: Double) {

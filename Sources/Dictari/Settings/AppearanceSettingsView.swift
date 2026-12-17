@@ -74,6 +74,18 @@ struct AppearanceSettingsView: View {
                 }
                 .settingsSearchAnchor("appearance.indicatorPosition")
 
+                if settings.data.pillPosition == .cursor {
+                    SettingsCardDivider()
+
+                    SettingsRow("Show text after inserting",
+                                sublabel: "Near the cursor, the pill shows what you dictated for a few seconds") {
+                        Toggle("", isOn: $settings.data.showsTextNearCursor)
+                            .labelsHidden()
+                            .toggleStyle(MonoToggleStyle())
+                            .accessibilityLabel("Show text after inserting")
+                    }
+                }
+
                 SettingsCardDivider()
 
                 SettingsRow("Always show",
