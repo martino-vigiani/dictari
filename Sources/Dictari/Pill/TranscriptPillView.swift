@@ -57,7 +57,7 @@ struct TranscriptPillView: View {
 
                 Button(action: copyTranscript) {
                     Image(systemName: copyConfirmed ? "checkmark" : "doc.on.doc")
-                        .contentTransition(.opacity)
+                        .contentTransition(.symbolEffect(.replace))
                 }
                 .buttonStyle(TranscriptActionButtonStyle())
                 .accessibilityLabel(copyConfirmed ? "Copied" : "Copy transcript")
@@ -151,11 +151,12 @@ struct TranscriptPillView: View {
     private func copyTranscript() {
         onCopy()
         copyFeedbackTask?.cancel()
-        withAnimation(.easeOut(duration: 0.1)) { copyConfirmed = true }
+        withAnimation(Motion.reduced(Motion.swap, reduceMotion: reduceMotion)) { copyConfirmed = true }
+        AccessibilityNotification.Announcement(String(localized: "Copied")).post()
         copyFeedbackTask = Task { @MainActor in
             try? await Task.sleep(for: .seconds(TranscriptPillPolicy.copyConfirmationSeconds))
             guard !Task.isCancelled else { return }
-            withAnimation(.easeOut(duration: 0.1)) { copyConfirmed = false }
+            withAnimation(Motion.reduced(Motion.swap, reduceMotion: reduceMotion)) { copyConfirmed = false }
         }
     }
 
@@ -208,8 +209,9 @@ private struct TranscriptActionButtonStyle: ButtonStyle {
             )
             .contentShape(.rect(cornerRadius: 8))
             .scaleEffect(configuration.isPressed && !reduceMotion ? 0.94 : 1)
-            .animation(.easeOut(duration: 0.1), value: configuration.isPressed)
-            .animation(.easeOut(duration: 0.1), value: isHovered)
+            .animation(Motion.reduced(configuration.isPressed ? Motion.press : Motion.hover,
+                                      reduceMotion: reduceMotion), value: configuration.isPressed)
+            .animation(Motion.reduced(Motion.hover, reduceMotion: reduceMotion), value: isHovered)
             .onHover { isHovered = $0 }
             .modifier(PointingHandCursorModifier())
     }

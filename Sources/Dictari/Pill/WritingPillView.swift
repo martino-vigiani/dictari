@@ -6,6 +6,7 @@ struct WritingPillView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showOriginal = false
     @State private var copied = false
+    @State private var copiedTask: Task<Void, Never>?
     @State private var lastPresentation: Presentation?
 
     private struct Presentation: Equatable {
@@ -50,7 +51,7 @@ struct WritingPillView: View {
                     } else if !display.busy {
                         iconButton(showOriginal ? "Show revision" : "Show original", icon: showOriginal ? "pencil.line" : "arrow.uturn.backward") { showOriginal.toggle() }
                             .disabled(!display.hasResult)
-                        iconButton(copied ? "Copied" : "Copy revision", icon: copied ? "checkmark" : "doc.on.doc", prominent: true) { app.copyPillRevision(); copied = true }
+                        iconButton(copied ? "Copied" : "Copy revision", icon: copied ? "checkmark" : "doc.on.doc", prominent: true, action: copyRevision)
                             .disabled(!display.hasResult)
                     }
                     Rectangle()
@@ -97,6 +98,8 @@ struct WritingPillView: View {
                         ForEach(WritingAction.allCases) { action in
                             Button(action.compactLabel) {
                                 showOriginal = false
+                                copiedTask?.cancel()
+                                copiedTask = nil
                                 copied = false
                                 app.beginPillRevision(action)
                             }
@@ -117,16 +120,29 @@ struct WritingPillView: View {
         .frame(width: PillGeometry.expandedTranscriptWidth,
                height: display.expanded ? PillGeometry.expandedTranscriptHeight : PillGeometry.writingPromptHeight)
         .onAppear { lastPresentation = live }
+        .onDisappear { copiedTask?.cancel() }
         .onChange(of: live) { _, value in
             if app.pillWritingVisible && app.pillVisible { lastPresentation = value }
         }
         .help(String(localized: "\(app.pillWritingStatus). Preview only; pasted text stays unchanged.",
                      comment: "Writing card tooltip; the argument is the card status"))
     }
+    private func copyRevision() {
+        app.copyPillRevision()
+        copiedTask?.cancel()
+        withAnimation(Motion.reduced(Motion.swap, reduceMotion: reduceMotion)) { copied = true }
+        AccessibilityNotification.Announcement(String(localized: "Copied")).post()
+        copiedTask = Task { @MainActor in
+            try? await Task.sleep(for: Motion.feedbackHold)
+            guard !Task.isCancelled else { return }
+            withAnimation(Motion.reduced(Motion.swap, reduceMotion: reduceMotion)) { copied = false }
+        }
+    }
+
     private func iconButton(_ label: LocalizedStringKey, icon: String, prominent: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: icon).font(.system(size: 12, weight: .semibold))
-                .contentTransition(.opacity)
+                .contentTransition(.symbolEffect(.replace))
                 .foregroundStyle(prominent ? Mono.pillFill : Mono.pillOn(0.65))
                 .frame(width: 28, height: 28)
                 .background(prominent ? Mono.pillOn(0.95) : Color.clear, in: Circle())

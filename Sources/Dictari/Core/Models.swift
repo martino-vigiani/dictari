@@ -683,7 +683,8 @@ enum TranscriptPillPolicy {
     /// themselves), so it holds long enough to read and reach. Four seconds proved too short.
     static let collapsedHoldSeconds: Double = 8
     static let expandedHoldSeconds: Double = 15
-    static let copyConfirmationSeconds: Double = 1.2
+    /// Matches Motion.feedbackHold, the hold of every other "Copied"/"Saved" confirmation.
+    static let copyConfirmationSeconds: Double = 1.5
 
     static func canExpand(_ transcript: String) -> Bool {
         let lineCount = transcript.split(
