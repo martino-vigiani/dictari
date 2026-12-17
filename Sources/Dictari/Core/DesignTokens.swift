@@ -119,27 +119,23 @@ enum Motion {
     static let appear = Animation.spring(response: 0.32, dampingFraction: 0.76)
     static let morph = Animation.spring(response: 0.38, dampingFraction: 0.72)
 
-    // Settings window. Rule of thumb: springs for anything the user drives (selection,
-    // toggles, reveals) because they retarget cleanly when clicked again; short ease-outs
-    // for things that leave. Nothing in Settings bounces: every damping here is >= 0.82.
+    // Settings window. Rule of thumb: springs for anything the user drives (toggles,
+    // reveals) because they retarget cleanly when clicked again; short ease-outs for things
+    // that leave. Nothing in Settings bounces: every damping here is >= 0.82.
+    // Navigation does not animate at all: switching sidebar sections, the sidebar's selection
+    // capsule and everything the search field drives (re-ranked results, the ↑/↓ highlight)
+    // change in the same frame. They repeat many times a session, often from the keyboard,
+    // and there any motion reads as delay. There is deliberately no page-transition token.
 
-    /// Sidebar selection pill sliding between rows, segmented thumb, tab-like switches.
+    /// Segmented thumb and picker selection moving between options.
     static let select = Animation.spring(response: 0.30, dampingFraction: 0.86)
-    /// The selected row's label and icon switching colour while the `select` capsule slides
-    /// under them. Short and eased so it crosses its midpoint about when the capsule does,
-    /// and stops re-rendering text after a handful of frames instead of the spring's ~30.
-    static let selectLabel = Animation.easeInOut(duration: 0.16)
-    /// A new settings page arriving: fade + 6 pt rise, no overshoot.
-    static let page = Animation.spring(response: 0.34, dampingFraction: 0.92)
-    /// The old page leaving: quicker than `page` so two pages never read as overlapping.
-    static let pageExit = Animation.easeOut(duration: 0.12)
     /// Disclosures, inline notices, rows inserted into a card.
     static let reveal = Animation.spring(response: 0.30, dampingFraction: 0.88)
     /// Label swaps ("Copy" → "Copied"), compact header fading in.
     static let swap = Animation.easeInOut(duration: 0.18)
     /// How long transient confirmation ("Copied", "Saved") stays before reverting.
     static let feedbackHold: Duration = .seconds(1.5)
-    /// Vertical travel of `page` / `reveal` transitions, in points. Small on purpose: the
+    /// Vertical travel of `reveal` transitions, in points. Small on purpose: the
     /// eye should register "this arrived", not follow it.
     static let travel: CGFloat = 6
 

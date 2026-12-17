@@ -152,7 +152,6 @@ struct SettingsSearchField: View {
     let onMove: (Int) -> Void
     let onSubmit: () -> Void
     @State private var isEditing = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous)
@@ -176,7 +175,6 @@ struct SettingsSearchField: View {
                     .font(Typo.secondary)
                     .foregroundStyle(Mono.secondaryText)
                     .help("Clear search")
-                    .transition(.opacity)
             }
         }
         .padding(.horizontal, 8)
@@ -187,7 +185,8 @@ struct SettingsSearchField: View {
             shape.strokeBorder(isEditing ? Mono.ink(0.35) : Mono.cardBorder, lineWidth: isEditing ? 1 : 0.5)
         )
         .monoAnimation(Motion.hover, value: isEditing)
-        .monoAnimation(Motion.swap, value: query.isEmpty)
+        // The clear button appears with the first keystroke and goes with the last: no fade,
+        // since a typed character should never wait on motion.
     }
 }
 
@@ -284,23 +283,20 @@ struct SettingsSearchResultsList: View {
     let results: [SettingsSearchResult]
     let highlightedIndex: Int
     let onChoose: (Int) -> Void
-    /// One ink pill shared by every row, so moving through results with ↑/↓ slides it instead
-    /// of blinking it from row to row — the same gesture as the section list's selection.
-    @Namespace private var selectionNamespace
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    // Nothing in the results list animates. Every change here comes from the keyboard —
+    // a keystroke re-ranks the list, ↑/↓ moves the highlight, Return chooses — and at that
+    // rate a slide or a cross-fade only shows the answer later. The highlight moves to its
+    // row in the same frame, like Spotlight's.
     var body: some View {
         ZStack(alignment: .top) {
             if results.isEmpty {
                 SettingsSearchNoResults(query: query)
-                    .transition(.monoReveal(reduceMotion: reduceMotion))
             } else {
                 list
-                    .transition(.opacity)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .monoAnimation(Motion.swap, value: results.isEmpty)
     }
 
     private var list: some View {
@@ -312,7 +308,6 @@ struct SettingsSearchResultsList: View {
                     SettingsSectionLabel(Text("\(results.count) results",
                                               comment: "Number of settings search results, above the list"))
                         .monospacedDigit()
-                        .contentTransition(.numericText())
                         .padding(.horizontal, 18)
                         .padding(.bottom, 4)
                     LazyVStack(alignment: .leading, spacing: 2) {
@@ -321,23 +316,17 @@ struct SettingsSearchResultsList: View {
                                 SettingsSearchResultRow(
                                     entry: result.entry,
                                     query: query,
-                                    isSelected: index == highlightedIndex,
-                                    selectionNamespace: selectionNamespace
+                                    isSelected: index == highlightedIndex
                                 )
                             }
                             .buttonStyle(MonoPlainButtonStyle(scales: true, pressedScale: 0.985))
                             .id(result.id)
                             .accessibilityLabel("\(result.entry.title), \(result.entry.breadcrumb)")
                             .accessibilityAddTraits(index == highlightedIndex ? .isSelected : [])
-                            .transition(.opacity)
                         }
                     }
                 }
                 .padding(.vertical, 6)
-                // Typing re-ranks the list: rows that stay glide to their new place, new ones
-                // fade in. No travel on insert — it would jitter on every keystroke.
-                .monoAnimation(Motion.swap, value: results.map(\.id))
-                .monoAnimation(Motion.select, value: highlightedIndex)
             }
             .scrollIndicators(.automatic)
             .onChange(of: highlightedIndex) { _, index in
@@ -385,8 +374,6 @@ struct SettingsSearchResultRow: View {
     let entry: SettingsSearchEntry
     let query: String
     let isSelected: Bool
-    /// Shared with the other rows so the selection pill moves between them.
-    var selectionNamespace: Namespace.ID? = nil
     @State private var isHovered = false
 
     var body: some View {
@@ -432,12 +419,7 @@ struct SettingsSearchResultRow: View {
     private var background: some View {
         let shape = RoundedRectangle(cornerRadius: Metrics.controlRadius + 1, style: .continuous)
         if isSelected {
-            if let selectionNamespace {
-                shape.fill(Mono.selection)
-                    .matchedGeometryEffect(id: "settings.search.selection", in: selectionNamespace)
-            } else {
-                shape.fill(Mono.selection)
-            }
+            shape.fill(Mono.selection)
         } else {
             shape.fill(isHovered ? Mono.hover : Color.clear)
         }

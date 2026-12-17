@@ -7,7 +7,6 @@ import SwiftUI
 
 struct SettingsRootView: View {
     @Environment(AppCoordinator.self) private var app
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var selection: SettingsSection
     /// Carries a search result's row from the sidebar to whichever page shows it.
     @State private var searchNavigator = SettingsSearchNavigator()
@@ -30,22 +29,18 @@ struct SettingsRootView: View {
                         .padding(.horizontal, Metrics.pageGutter)
                         .padding(.top, 12)
                 }
-                // Each page is its own identity, so switching sections is a transition: the
-                // new page rises in on `Motion.page` while the old one fades out on the
-                // quicker `Motion.pageExit`. The ZStack keeps both in the same slot for the
-                // few frames they overlap.
-                ZStack(alignment: .topLeading) {
-                    detailView(for: selection)
-                        .id(selection)
-                        .transition(.monoPage(reduceMotion: reduceMotion))
-                }
+                // Each page is its own identity, so its scroll position and local state start
+                // fresh. Switching sections is instant, like System Settings: the sidebar is
+                // navigation the user hops through many times in a session (and reaches from
+                // search with Return), and a page that rose in on every switch read as delay.
+                detailView(for: selection)
+                    .id(selection)
                 // `minHeight: 0` makes the column's height the window's, never the page's. The
                 // split view turns the detail's minimum height into a constraint, and SwiftUI
                 // measures it at a near-zero width: History has no outer ScrollView, so its
                 // wrapping texts claimed ~1,450 pt, the window grew to the screen and the
                 // overflow pushed the sidebar's search and first rows under the traffic lights.
                 .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
-                .animation(Motion.reduced(Motion.page, reduceMotion: reduceMotion), value: selection)
             }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .background(Mono.windowBackground)
@@ -111,7 +106,6 @@ private struct SettingsSidebar: View {
     @State private var query = ""
     @State private var highlightedIndex = 0
     @State private var searchFocusRequest = 0
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var isSearching: Bool {
         !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -142,14 +136,12 @@ private struct SettingsSidebar: View {
                     highlightedIndex: highlightedIndex,
                     onChoose: { choose($0, in: results) }
                 )
-                .transition(.opacity)
             } else {
+                // Results replace the section list without a cross-fade: the swap is driven by
+                // typing, and motion on a keystroke only makes the answer arrive later.
                 sections
-                    .transition(.opacity)
             }
         }
-        // Results and the section list cross-fade rather than snap when typing starts/ends.
-        .animation(Motion.reduced(Motion.swap, reduceMotion: reduceMotion), value: isSearching)
         .background(Mono.sidebarBackground)
         // ⌘F from anywhere in the window. A zero-size button is the SwiftUI way to own a key
         // equivalent without a visible control; the hand-built main menu has no Find item.
@@ -168,27 +160,6 @@ private struct SettingsSidebar: View {
             VStack(alignment: .leading, spacing: 14) {
                 ForEach(SettingsSection.groups, id: \.sections) { group in
                     SidebarGroup(title: group.title, sections: group.sections, selection: $selection)
-                }
-            }
-            // One capsule for the whole sidebar, drawn behind the rows at the selected row's
-            // frame, with its own spring. It is separate from the rows so the labels can
-            // change colour on a much shorter animation (see `SidebarRow`): when the whole
-            // sidebar animated on the capsule's spring, re-rendering the labels was most of
-            // the frames a page switch dropped (DEBUG SettingsPerfProbe, ~330 → ~100 hitches
-            // over 42 switches). Moving the capsule itself costs next to nothing.
-            .backgroundPreferenceValue(SidebarRowFrameKey.self) { anchors in
-                GeometryReader { proxy in
-                    if !reduceMotion, let anchor = anchors[selection] {
-                        let rect = proxy[anchor]
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(Mono.selection)
-                            .frame(width: rect.width, height: rect.height)
-                            .offset(x: rect.minX, y: rect.minY)
-                            // Animates on the value, not inside the button action, so a page
-                            // opened from search or from a Home link slides the capsule
-                            // exactly like a click does.
-                            .animation(Motion.select, value: selection)
-                    }
                 }
             }
             .padding(.vertical, 12)
@@ -233,10 +204,12 @@ private struct SidebarGroup: View {
 
 // MARK: - Sidebar row
 
-/// One sidebar entry. The ink selection capsule is a single shape that slides from row to
-/// row (drawn once behind the rows, see `SidebarRowFrameKey`) on `Motion.select`; under Reduce Motion each
-/// row draws its own capsule and the change is a short cross-fade. The selected icon takes
-/// its filled variant, which reads as "here" without any colour.
+/// One sidebar entry. Each row draws its own ink selection capsule, and selection moves
+/// instantly, as in a native source list: the capsule used to slide between rows on a spring,
+/// but section switches are navigation, repeated many times a session, and the slide only
+/// delayed the "you are here" answer. (It also cost a sidebar-wide preference pass and an
+/// overlay just to animate.) The selected icon takes its filled variant, which reads as
+/// "here" without any colour.
 private struct SidebarRow: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let section: SettingsSection
@@ -263,34 +236,17 @@ private struct SidebarRow: View {
         .padding(.horizontal, 12)
         .frame(height: Metrics.rowHeight)
         .background {
-            // The sliding capsule lives in the sidebar's background (`SidebarRowFrameKey`);
-            // under Reduce Motion each row draws its own and the change is a cross-fade.
             let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
             if isSelected {
-                if reduceMotion { shape.fill(Mono.selection) }
+                shape.fill(Mono.selection)
             } else if isHovered {
                 shape.fill(Mono.hover)
             }
         }
-        .anchorPreference(key: SidebarRowFrameKey.self, value: .bounds) { [section: $0] }
         .padding(.horizontal, 8)
         .contentShape(Rectangle())
         .onHover { isHovered = $0 }
         .animation(Motion.reduced(Motion.hover, reduceMotion: reduceMotion), value: isHovered)
-        // The label's colour and icon change on the short `Motion.selectLabel`, not on the
-        // capsule's spring: animating text re-renders the whole sidebar layer on every frame,
-        // and over a 0.3 s spring that was most of the frames a page switch dropped.
-        .animation(reduceMotion ? Motion.reduced(Motion.select, reduceMotion: true) : Motion.selectLabel,
-                   value: isSelected)
-    }
-}
-
-/// Each sidebar row's frame, so the selection capsule can be drawn once behind all rows.
-private struct SidebarRowFrameKey: PreferenceKey {
-    static let defaultValue: [SettingsSection: Anchor<CGRect>] = [:]
-    static func reduce(value: inout [SettingsSection: Anchor<CGRect>],
-                       nextValue: () -> [SettingsSection: Anchor<CGRect>]) {
-        value.merge(nextValue()) { $1 }
     }
 }
 

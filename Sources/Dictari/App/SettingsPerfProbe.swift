@@ -11,7 +11,8 @@ import SwiftUI
 /// `SettingsRootView` in a borderless window parked so that only two pixels sit on screen —
 /// enough for the window server to keep it unoccluded and the display link ticking, without
 /// covering anything the user is working in — then walks every section with the real page
-/// transition and scrolls each page. Frame gaps seen by the display link are hitches: the
+/// switch (instant since page transitions were removed, so it measures the cost of building
+/// each page) and scrolls each page. Frame gaps seen by the display link are hitches: the
 /// main thread was too busy to produce that frame. Writes JSON and exits.
 @MainActor
 final class SettingsPerfProbe: NSObject {

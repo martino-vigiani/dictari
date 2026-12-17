@@ -92,17 +92,6 @@ extension AnyTransition {
             : .asymmetric(insertion: .opacity.combined(with: .offset(y: -Motion.travel)),
                           removal: .opacity)
     }
-
-    /// A settings page replacing another. The incoming page rises `Motion.travel` points;
-    /// the outgoing one only fades, on the quicker `Motion.pageExit`.
-    static func monoPage(reduceMotion: Bool) -> AnyTransition {
-        reduceMotion
-            ? .opacity
-            : .asymmetric(
-                insertion: .opacity.combined(with: .offset(y: Motion.travel)).animation(Motion.page),
-                removal: .opacity.animation(Motion.pageExit)
-            )
-    }
 }
 
 // MARK: - MonoActionButtonStyle
