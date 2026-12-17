@@ -487,21 +487,48 @@ struct MonoToggleStyle: ToggleStyle {
         Button {
             configuration.isOn.toggle()
         } label: {
-            Capsule()
-                .fill(configuration.isOn ? Mono.ink() : Mono.ink(0.18))
-                .frame(width: 38, height: 22)
-                .overlay(alignment: configuration.isOn ? .trailing : .leading) {
-                    Circle()
-                        .fill(Mono.paper())
-                        .frame(width: 18, height: 18)
-                        .padding(2)
-                        .shadow(color: Mono.ink(0.20), radius: 1, y: 0.5)
-                }
-                .animation(reduceMotion ? nil : Motion.snap, value: configuration.isOn)
+            // Empty: the switch is drawn by the button style, which is the only place that
+            // can read `isPressed`.
+            Color.clear.frame(width: 38, height: 22)
         }
-        .buttonStyle(MonoPlainButtonStyle(scales: false))
-        .accessibilityAddTraits(configuration.isOn ? [.isButton, .isSelected] : .isButton)
+        .buttonStyle(MonoSwitchButtonStyle(isOn: configuration.isOn, reduceMotion: reduceMotion))
+        // `.isToggle` makes VoiceOver announce a switch rather than a plain button.
+        .accessibilityAddTraits(.isToggle)
         .accessibilityValue(configuration.isOn ? "On" : "Off")
+    }
+}
+
+/// Track and knob of `MonoToggleStyle`. Pressing stretches the knob toward the centre
+/// (18 → 22 pt, anchored to the side it rests on), like the system switch: without it the
+/// switch gave no sign the press landed until release. Track and shadow never change on
+/// press, and there is no hover or press opacity, so the switch stays flat and monochrome.
+private struct MonoSwitchButtonStyle: ButtonStyle {
+    let isOn: Bool
+    let reduceMotion: Bool
+
+    private let knobHeight: CGFloat = 18
+    private let pressedKnobWidth: CGFloat = 22
+
+    func makeBody(configuration: Configuration) -> some View {
+        // Reduce Motion: no stretch and no slide; only the track colour fades.
+        let isStretched = configuration.isPressed && !reduceMotion
+        ZStack(alignment: isOn ? .trailing : .leading) {
+            Capsule()
+                .fill(isOn ? Mono.ink() : Mono.ink(0.18))
+                .animation(Motion.reduced(Motion.snap, reduceMotion: reduceMotion), value: isOn)
+            Capsule()
+                .fill(Mono.paper())
+                .frame(width: isStretched ? pressedKnobWidth : knobHeight, height: knobHeight)
+                .padding(2)
+                .shadow(color: Mono.ink(0.20), radius: 1, y: 0.5)
+                // Press reacts fast (ease-out 0.12 s); release settles with the same spring
+                // as the knob's travel, so the two read as one motion.
+                .animation(configuration.isPressed ? Motion.press : Motion.snap,
+                           value: configuration.isPressed)
+        }
+        .frame(width: 38, height: 22)
+        .animation(reduceMotion ? nil : Motion.snap, value: isOn)
+        .contentShape(Rectangle())
     }
 }
 
