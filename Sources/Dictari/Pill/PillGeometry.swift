@@ -167,7 +167,9 @@ enum PillGeometry {
 
 /// "Near Cursor" keeps the pill just above the pointer, so the pointer can never reach it: the
 /// pill moves away as fast as the user approaches. Following stops whenever the pill offers
-/// something to click, and whenever the pointer has actually arrived on it.
+/// something to click, and whenever the pointer has actually arrived on it. A pointer that rests
+/// for a moment also settles the pill (PillCursorDwell), so its controls can be reached; it glides
+/// back once the pointer moves on.
 enum PillCursorFollowPolicy {
     static func shouldFollow(
         state: DictationState,
@@ -213,5 +215,62 @@ enum InsertedTranscriptPolicy {
               !transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               case .success(let kind) = state else { return false }
         return canShow(kind)
+    }
+}
+
+/// "Near Cursor" dwell. A pointer that rests is a pointer that wants to reach the pill, so the
+/// pill settles where it is; it lets go once the pointer has clearly moved on elsewhere.
+struct PillCursorDwell: Equatable {
+    /// Drift still counted as resting: trackpad noise is 1-2 pt.
+    static let stillRadius: CGFloat = 3
+    static let dwellSeconds: TimeInterval = 0.30
+    /// Far enough that reaching for ✕/✓ (24 pt above the pointer) never releases it.
+    static let releaseDistance: CGFloat = 80
+
+    private(set) var isSettled = false
+    private var anchor: CGPoint?
+    private var anchorTime: TimeInterval = 0
+
+    /// Feed one pointer sample. `pillRect` is the drawn pill in screen coordinates.
+    mutating func update(mouse: CGPoint, time: TimeInterval, pillRect: CGRect) {
+        if isSettled {
+            guard Self.distance(from: mouse, to: pillRect) > Self.releaseDistance else { return }
+            isSettled = false
+            anchor = mouse
+            anchorTime = time
+            return
+        }
+        if let anchor, hypot(mouse.x - anchor.x, mouse.y - anchor.y) <= Self.stillRadius {
+            if time - anchorTime >= Self.dwellSeconds { isSettled = true }
+        } else {
+            anchor = mouse
+            anchorTime = time
+        }
+    }
+
+    mutating func reset() { self = PillCursorDwell() }
+
+    static func distance(from point: CGPoint, to rect: CGRect) -> CGFloat {
+        let dx = max(rect.minX - point.x, 0, point.x - rect.maxX)
+        let dy = max(rect.minY - point.y, 0, point.y - rect.maxY)
+        return hypot(dx, dy)
+    }
+}
+
+/// Resuming the follow glides to the pointer instead of jumping there, then locks 1:1.
+enum PillCursorCatchUp {
+    /// About 200 ms to cover 98% of any distance: quick enough to read as "following".
+    static let timeConstant: TimeInterval = 0.05
+    static let lockDistance: CGFloat = 0.5
+
+    static func step(from current: CGPoint, to target: CGPoint,
+                     dt: TimeInterval) -> (point: CGPoint, locked: Bool) {
+        // A stalled frame (debugger, sleep) must not turn into one big jump or a negative step.
+        let clamped = min(max(dt, 0), 0.1)
+        let k = CGFloat(1 - exp(-clamped / timeConstant))
+        let next = CGPoint(x: current.x + (target.x - current.x) * k,
+                           y: current.y + (target.y - current.y) * k)
+        if hypot(target.x - next.x, target.y - next.y) < lockDistance { return (target, true) }
+        return (next, false)
     }
 }

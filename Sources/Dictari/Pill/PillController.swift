@@ -47,10 +47,27 @@ final class PillController {
     /// from `hitTest` is not enough: WindowServer can still choose the transparent 384 x 236 panel
     /// and prevent the window underneath from receiving the click.
     private var pointerTimer: DispatchSourceTimer?
+    /// Near Cursor only: one sample per display frame, so the pill moves with the pointer at the
+    /// screen's own rate (120 Hz on ProMotion). It runs only while the pill is actually following;
+    /// a settled or held pill pauses it and costs no more than a fixed position does.
+    private var displayLink: CADisplayLink?
+    private var displayLinkTarget: PillDisplayLinkTarget?
+    private var dwell = PillCursorDwell()
+    /// True while the panel glides back to the pointer after a pause in following.
+    private var isCatchingUp = false
+    private var lastFollowTimestamp: CFTimeInterval = 0
+    /// Following is suspended by a state with controls or by the pointer on the pill.
+    private var followHeld = false
+    /// True while a frozen pill glides back on screen; a follow that resumes meanwhile must
+    /// cancel it, or the window animation keeps overriding the follow's own frame updates.
+    private var isClampGliding = false
+    /// Distinguishes overlapping glides, so an older one finishing does not clear the flag early.
+    private var clampGlideGeneration: UInt = 0
     /// Last origin actually applied, so a stationary pointer costs nothing.
     private var lastCursorOrigin: NSPoint = .zero
     /// Off-screen sentinel so the very first tick always positions the panel.
-    private var lastMouseLocation = NSPoint(x: -.greatestFiniteMagnitude, y: 0)
+    private static let unknownMouseLocation = NSPoint(x: -.greatestFiniteMagnitude, y: 0)
+    private var lastMouseLocation = PillController.unknownMouseLocation
 
     /// Panel just big enough for the widest pill state plus a hair of breathing room.
     private let panelSize = PillGeometry.panelSize
@@ -89,7 +106,13 @@ final class PillController {
         promotionsUsed = 0
         let generation = revealGeneration
         updateInteractiveRegion()
+        // The panel is placed directly: it either appears here invisible or is re-anchored by a
+        // presentation change, and a fresh presentation starts with no dwell or glide pending.
+        dwell.reset()
+        isCatchingUp = false
         positionPanel(panel, reusingCurrentScreen: false)
+        // Also reconciles the display link with the position, which may have just changed in
+        // Settings (refresh() lands here while the pill is visible).
         startPointerTracking()
         updateMousePassthrough()
         if panel.isVisible {
@@ -185,6 +208,10 @@ final class PillController {
 
         updateInteractiveRegion()
         positionPanel(replacement, reusingCurrentScreen: false)
+        // The display link belongs to the hosting view's old window and display; rebuild it on
+        // the panel that now hosts the view.
+        stopDisplayLink()
+        startDisplayLinkIfNeeded()
         updateMousePassthrough()
         replacement.alphaValue = 1
         // Validate the promoted surface once. The per-presentation promotion budget prevents a
@@ -285,10 +312,16 @@ final class PillController {
                    self.coordinator.pillVisible, let panel = self.panel, panel.isVisible {
                     // Fixed presets keep the host still throughout a morph. Only cursor mode
                     // needs a new clamp when its visible bounds grow near a screen edge. A
-                    // frozen pill (it has controls, or the pointer is on it) is clamped where
-                    // it stands: re-anchoring to the pointer made Expand jump away from it.
-                    if self.shouldFollowCursor(pointerInsidePill: self.pointerInside) {
-                        self.positionPanel(panel, reusingCurrentScreen: true)
+                    // frozen pill (it has controls, the pointer is on it, or it settled under a
+                    // resting pointer) is clamped where it stands: re-anchoring to the pointer
+                    // made Expand jump away from it. A following pill re-anchors by gliding on
+                    // the next frame; a jump read as the pill escaping.
+                    if self.isFollowingCursor(pointerInsidePill: self.pointerInside) {
+                        if let link = self.displayLink {
+                            self.resumeFollow(link, catchUp: true)
+                        } else {
+                            self.positionPanel(panel, reusingCurrentScreen: true)
+                        }
                     } else {
                         self.clampFrozenPanel(panel)
                     }
@@ -374,47 +407,151 @@ final class PillController {
     // MARK: - Pointer tracking and click-through
 
     /// Track the pointer while the pill is on screen. For fixed positions the tick performs one
-    /// location read and one rectangle containment check; cursor mode additionally moves the panel.
+    /// location read and one rectangle containment check. In "Near Cursor" the same tick also
+    /// gates a display link that moves the panel once per display frame while it follows.
     ///
-    /// This polls `NSEvent.mouseLocation` on a timer rather than subscribing to mouse events.
-    /// A global event monitor looked cheaper and was tried first, but its delivery is not
-    /// dependable across states: the pill tracked the cursor once dictation had finished and
-    /// stood still for the whole time it was actually listening. `mouseLocation` is a direct
-    /// read of the current pointer position and is correct regardless of what is going on with
-    /// event routing.
+    /// This polls `NSEvent.mouseLocation` rather than subscribing to mouse events. A global
+    /// event monitor looked cheaper and was tried first, but its delivery is not dependable
+    /// across states: the pill tracked the cursor once dictation had finished and stood still
+    /// for the whole time it was actually listening. `mouseLocation` is a direct read of the
+    /// current pointer position and is correct regardless of what is going on with event routing.
     ///
-    /// The timer exists only while the pill is visible, so a hidden pill has zero idle cost.
+    /// The timer and the display link exist only while the pill is visible, so a hidden pill has
+    /// zero idle cost. A 16 ms timer is not aligned with the display, so on a 120 Hz screen the
+    /// pill trembled behind the pointer; the display link fixes that, but a per-frame callback
+    /// is only worth paying while the pill is actually moving, so it is paused otherwise.
     private func startPointerTracking() {
-        guard pointerTimer == nil else { return }
-
-        let timer = DispatchSource.makeTimerSource(queue: .main)
-        // 60 Hz keeps both cursor following and the click-through boundary ahead of a normal
-        // mouse click. The panel property is written only when the boundary is crossed.
-        timer.schedule(deadline: .now(), repeating: .milliseconds(16), leeway: .milliseconds(4))
-        timer.setEventHandler { [weak self] in
-            MainActor.assumeIsolated { self?.trackPointer() }
+        if pointerTimer == nil {
+            let timer = DispatchSource.makeTimerSource(queue: .main)
+            // 60 Hz keeps the click-through boundary ahead of a normal mouse click. The panel
+            // property is written only when the boundary is crossed.
+            timer.schedule(deadline: .now(), repeating: .milliseconds(16), leeway: .milliseconds(4))
+            timer.setEventHandler { [weak self] in
+                // Same clock as `CADisplayLink.targetTimestamp`, so the dwell sees one timeline.
+                MainActor.assumeIsolated { self?.trackPointer(timestamp: CACurrentMediaTime()) }
+            }
+            timer.resume()
+            pointerTimer = timer
         }
-        timer.resume()
-        pointerTimer = timer
+        if coordinator.settings.data.pillPosition == .cursor {
+            startDisplayLinkIfNeeded()
+        } else {
+            stopDisplayLink()
+        }
     }
 
     private func stopPointerTracking() {
         pointerTimer?.cancel()
         pointerTimer = nil
+        stopDisplayLink()
         panel?.ignoresMouseEvents = true
         // Deliberately not reported: a hiding pill must not re-arm the auto-hide it is running.
         // The coordinator clears its hover pause itself whenever the state changes.
         pointerInside = false
     }
 
-    private func trackPointer() {
+    private func startDisplayLinkIfNeeded() {
+        guard displayLink == nil, coordinator.settings.data.pillPosition == .cursor,
+              let hostingView else { return }
+        let target = PillDisplayLinkTarget { [weak self] link in
+            self?.followFrame(link)
+        }
+        // Created from the hosting view so it follows whichever display the pill is on.
+        let link = hostingView.displayLink(
+            target: target, selector: #selector(PillDisplayLinkTarget.tick(_:))
+        )
+        link.add(to: .main, forMode: .common)
+        displayLink = link
+        displayLinkTarget = target
+    }
+
+    private func stopDisplayLink() {
+        displayLink?.invalidate()
+        displayLink = nil
+        displayLinkTarget = nil
+        dwell.reset()
+        isCatchingUp = false
+        followHeld = false
+        lastFollowTimestamp = 0
+    }
+
+    /// The 60 Hz tick: click-through for every position and, in "Near Cursor", the gate that
+    /// decides whether the display link should run. Following itself happens in `followFrame`.
+    private func trackPointer(timestamp: CFTimeInterval) {
         guard panel?.isVisible == true else { return }
         let mouse = NSEvent.mouseLocation
-        if coordinator.settings.data.pillPosition == .cursor,
-           shouldFollowCursor(pointerInsidePill: interactiveScreenRect()?.contains(mouse) == true) {
-            followCursor(mouse: mouse)
+        if let link = displayLink, let drawn = interactiveScreenRect() {
+            if !shouldFollowCursor(pointerInsidePill: drawn.contains(mouse)) {
+                holdFollow(link)
+            } else if dwell.isSettled {
+                // A settled pill rests with the link paused; only this cheap tick watches for
+                // the pointer moving on.
+                followHeld = false
+                dwell.update(mouse: mouse, time: timestamp, pillRect: drawn)
+                if !dwell.isSettled { resumeFollow(link, catchUp: true) }
+            } else if link.isPaused {
+                // Resuming after a held state glides back, never jumps.
+                resumeFollow(link, catchUp: followHeld)
+            }
         }
         updateMousePassthrough(mouse: mouse)
+    }
+
+    /// One display frame of "Near Cursor" following. Pauses its own link as soon as there is
+    /// nothing to move, so a resting pill costs no per-frame work.
+    private func followFrame(_ link: CADisplayLink) {
+        guard panel?.isVisible == true, let drawn = interactiveScreenRect() else {
+            link.isPaused = true
+            return
+        }
+        let mouse = NSEvent.mouseLocation
+        guard shouldFollowCursor(pointerInsidePill: drawn.contains(mouse)) else {
+            holdFollow(link)
+            return
+        }
+        followHeld = false
+        let timestamp = link.targetTimestamp
+        dwell.update(mouse: mouse, time: timestamp, pillRect: drawn)
+        // A glide still in flight finishes first, so the pill comes to rest at its usual spot
+        // above the pointer rather than wherever the glide happened to be.
+        if dwell.isSettled, !isCatchingUp {
+            link.isPaused = true
+            return
+        }
+        followCursor(mouse: mouse, timestamp: timestamp)
+    }
+
+    /// A state with controls, or the pointer on the pill, holds it where it is.
+    private func holdFollow(_ link: CADisplayLink) {
+        link.isPaused = true
+        isCatchingUp = false
+        followHeld = true
+        // The pointer touching the pill while it is settled is the user reaching for it: keep
+        // the settle, so overshooting the pill's edge does not send it chasing the pointer. A
+        // state that holds the pill for its own reasons starts the dwell over afterwards.
+        if !dwell.isSettled || !shouldFollowCursor(pointerInsidePill: false) {
+            dwell.reset()
+        }
+    }
+
+    private func resumeFollow(_ link: CADisplayLink, catchUp: Bool) {
+        followHeld = false
+        if catchUp { beginCatchUp() }
+        link.isPaused = false
+    }
+
+    private func beginCatchUp() {
+        isCatchingUp = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        lastFollowTimestamp = 0
+        // Re-target on the next frame even if the pointer has not moved since the hold; with
+        // Reduce Motion that frame is a direct jump.
+        lastMouseLocation = Self.unknownMouseLocation
+    }
+
+    /// The policy says whether this state may follow at all; the dwell says whether the user
+    /// has stopped to reach for it.
+    private func isFollowingCursor(pointerInsidePill: Bool) -> Bool {
+        shouldFollowCursor(pointerInsidePill: pointerInsidePill) && !dwell.isSettled
     }
 
     private func shouldFollowCursor(pointerInsidePill: Bool) -> Bool {
@@ -455,21 +592,31 @@ final class PillController {
         }
     }
 
-    private func followCursor(mouse: NSPoint) {
+    private func followCursor(mouse: NSPoint, timestamp: CFTimeInterval) {
         guard let panel, panel.isVisible else { return }
 
-        // Deadband on the *mouse*, before any other work: with "always show pill" this timer
-        // runs for the whole app lifetime, and a still pointer used to pay a screen
-        // enumeration (`NSScreen.screens` allocates a fresh array) plus a second
-        // `mouseLocation` read on every one of its 60 ticks per second.
-        guard abs(mouse.x - lastMouseLocation.x) >= 1 || abs(mouse.y - lastMouseLocation.y) >= 1
-        else { return }
+        // Deadband on the *mouse*, before any other work: a still pointer used to pay a screen
+        // enumeration (`NSScreen.screens` allocates a fresh array) on every tick. The link
+        // pauses once the dwell settles, but until then (and during a glide toward a pointer
+        // that has already stopped) it still ticks every frame.
+        let pointerMoved = abs(mouse.x - lastMouseLocation.x) >= 1
+            || abs(mouse.y - lastMouseLocation.y) >= 1
+        guard pointerMoved || isCatchingUp else { return }
         lastMouseLocation = mouse
 
-        let origin = cursorOrigin(mouse: mouse)
-        // Sub-pixel jitter would re-layout the panel on every mouse sample for no visible
-        // gain; a one-point deadband keeps the follow smooth and the work bounded.
-        guard abs(origin.x - lastCursorOrigin.x) >= 1 || abs(origin.y - lastCursorOrigin.y) >= 1
+        if isClampGliding { cancelClampGlide(panel) }
+        let target = cursorOrigin(mouse: mouse)
+        var origin = target
+        if isCatchingUp {
+            let dt = lastFollowTimestamp == 0 ? 1.0 / 60.0 : timestamp - lastFollowTimestamp
+            let step = PillCursorCatchUp.step(from: panel.frame.origin, to: target, dt: dt)
+            origin = step.point
+            isCatchingUp = !step.locked
+        }
+        lastFollowTimestamp = timestamp
+        // Sub-pixel jitter would re-layout the panel on every sample for no visible gain. Half a
+        // point, not one: at 120 Hz the last steps of a glide are smaller than a point.
+        guard abs(origin.x - lastCursorOrigin.x) >= 0.5 || abs(origin.y - lastCursorOrigin.y) >= 0.5
         else { return }
         lastCursorOrigin = origin
         panel.setFrameOrigin(origin)
@@ -510,7 +657,36 @@ final class PillController {
         guard clamped.origin != drawn.origin else { return }
         let origin = NSPoint(x: clamped.minX - local.minX, y: clamped.minY - local.minY)
         lastCursorOrigin = origin
-        panel.setFrameOrigin(origin)
+        // The shell is morphing in SwiftUI at the same time; a window that jumps sideways in one
+        // frame makes the content slide and then snap. Glide with the curve the window already uses.
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            panel.setFrameOrigin(origin)
+            return
+        }
+        isClampGliding = true
+        clampGlideGeneration &+= 1
+        let generation = clampGlideGeneration
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.25
+            context.timingFunction = Self.easeOut
+            panel.animator().setFrame(NSRect(origin: origin, size: panel.frame.size), display: true)
+        } completionHandler: { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.clampGlideGeneration == generation else { return }
+                self.isClampGliding = false
+            }
+        }
+    }
+
+    /// A zero-length animation group replaces the in-flight frame animation, so the follow's
+    /// direct frame updates are not overridden by it for the rest of its 0.25 s.
+    private func cancelClampGlide(_ panel: NSPanel) {
+        isClampGliding = false
+        clampGlideGeneration &+= 1
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0
+            panel.animator().setFrame(panel.frame, display: false)
+        }
     }
 
     // MARK: - Positioning (presets only)
@@ -563,5 +739,21 @@ final class PillController {
             return s
         }
         return NSScreen.main ?? NSScreen.screens.first ?? NSScreen()
+    }
+}
+
+/// CADisplayLink needs an Objective-C target; the controller itself is not an NSObject. The link
+/// is added to the main run loop, so the callback always arrives on the main thread; the class is
+/// main-actor isolated, and Swift checks that isolation when the Objective-C runtime calls `tick`.
+@MainActor
+private final class PillDisplayLinkTarget: NSObject {
+    private let onTick: (CADisplayLink) -> Void
+
+    init(onTick: @escaping (CADisplayLink) -> Void) {
+        self.onTick = onTick
+    }
+
+    @objc func tick(_ link: CADisplayLink) {
+        onTick(link)
     }
 }
