@@ -20,10 +20,16 @@ final class MenuBarController {
     private var statusItem: NSStatusItem?
     private lazy var content = MenuBarMenu(presentation: menuPresentation)
 
-    /// Drives the slow breathing cue while the model loads. Only alive during `.loading` —
-    /// created on entry, invalidated the moment the state changes, so idle cost stays zero.
-    private var breatheTimer: Timer?
-    private var breatheDim = false
+    /// Key of the Core Animation opacity loop that breathes the icon while the model loads.
+    /// The loop runs on the render server, so it costs no timer and no redraw on the main
+    /// thread; it exists only during `.loading`.
+    private static let breatheKey = "dictari.breathe"
+    /// While the menu is open AppKit draws its highlight in the button's layer: dimming that
+    /// layer would dim the highlight too, so the cue pauses until the menu closes.
+    private var isMenuOpen = false
+    /// Reduce Motion can change while the app runs; the token is kept for the app's lifetime
+    /// (the controller lives as long as the status item).
+    private var reduceMotionObserver: NSObjectProtocol?
 
     // MARK: Init
 
@@ -38,6 +44,16 @@ final class MenuBarController {
     func install() {
         guard statusItem == nil else { return }
         content.onAction = { [weak self] action in self?.perform(action) }
+        content.onOpenChange = { [weak self] isOpen in
+            self?.isMenuOpen = isOpen
+            self?.render()
+        }
+        reduceMotionObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
+            object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.render() }
+        }
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         // Assigning the menu lets AppKit own material, tracking, keyboard navigation,
         // positioning and dismissal. No custom window, backdrop or event monitors.
@@ -79,7 +95,6 @@ final class MenuBarController {
     }
 
     private func applyState() {
-        updateBreatheTimer()
         render()
         content.update(menuPresentation)
         // Re-register for the next change.
@@ -90,6 +105,7 @@ final class MenuBarController {
         let image = stateImage(for: currentIconState)
         image?.isTemplate = true
         statusItem?.button?.image = image
+        updateBreathing()
         statusItem?.button?.toolTip = String(localized: "Dictari — \(feedbackPresentation.statusLabel)",
                                               comment: "Menu bar icon tooltip; the argument is the current status")
     }
@@ -142,9 +158,10 @@ final class MenuBarController {
     private func stateImage(for icon: IconState) -> NSImage? {
         switch icon {
         case .loading:
-            // Slow breathing dim/bright cue — the only long-running animation in the icon,
-            // and it stops the instant the model finishes (see `updateBreatheTimer`).
-            return dimmedWaveform(fraction: breatheDim ? 0.20 : 0.55, description: String(localized: "Loading model", comment: "Menu bar icon accessibility description"))
+            // When breathing, the glyph is drawn at full strength and the layer's opacity does
+            // the dimming (see `updateBreathing`). When the cue is paused (Reduce Motion, menu
+            // open) the glyph itself carries a static dim, so loading still reads as not ready.
+            return dimmedWaveform(fraction: shouldBreathe ? 1.0 : 0.55, description: String(localized: "Loading model", comment: "Menu bar icon accessibility description"))
         case .attention:
             // Same glyph family as every other state, struck through. A yellow-alert
             // triangle is the system's vocabulary for "something broke"; here nothing is
@@ -180,26 +197,36 @@ final class MenuBarController {
         return dimmed
     }
 
-    /// Starts or stops the breathing timer to match whether we're currently showing
-    /// `.loading`. A first-run model download can take minutes; without *some* motion
-    /// the icon looks frozen and indistinguishable from a hang. The cycle is slow
-    /// (1.6s per half-beat) and bounded to this one state — it is never left running.
-    private func updateBreatheTimer() {
-        let isLoading = { if case .loading = feedbackPresentation { return true } else { return false } }()
-        guard isLoading else {
-            breatheTimer?.invalidate()
-            breatheTimer = nil
+    /// A first-run model download can take minutes; without *some* motion the icon looks
+    /// frozen and indistinguishable from a hang. Only `.loading` breathes, and never with
+    /// Reduce Motion or while the menu is open.
+    private var shouldBreathe: Bool {
+        guard case .loading = feedbackPresentation else { return false }
+        return !isMenuOpen && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    }
+
+    /// Adds or removes the opacity loop on the button's layer to match `shouldBreathe`.
+    /// A layer animation replaces the old 1.6 s image swap, which jumped between two alphas
+    /// instead of easing between them.
+    private func updateBreathing() {
+        guard let button = statusItem?.button else { return }
+        button.wantsLayer = true
+        guard let layer = button.layer else { return }
+        guard shouldBreathe else {
+            layer.removeAnimation(forKey: Self.breatheKey)
             return
         }
-        guard breatheTimer == nil else { return }
-        breatheDim = false
-        breatheTimer = Timer.scheduledTimer(withTimeInterval: 1.6, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                self.breatheDim.toggle()
-                self.render()
-            }
-        }
+        guard layer.animation(forKey: Self.breatheKey) == nil else { return }
+        let breathe = CABasicAnimation(keyPath: "opacity")
+        breathe.fromValue = 0.75
+        breathe.toValue = 0.30
+        breathe.duration = 1.6           // one half-beat, as slow as the old timer
+        breathe.autoreverses = true
+        breathe.repeatCount = .infinity
+        breathe.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        // Kept if the status bar window goes off screen, so the loop does not silently end.
+        breathe.isRemovedOnCompletion = false
+        layer.add(breathe, forKey: Self.breatheKey)
     }
 
     // MARK: - Native menu snapshot and action routing

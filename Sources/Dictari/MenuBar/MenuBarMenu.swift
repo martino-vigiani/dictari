@@ -12,6 +12,8 @@ final class MenuBarMenu: NSObject, NSMenuDelegate {
 
     let menu = NSMenu(title: "Dictari")
     var onAction: ((Action) -> Void)?
+    /// Lets the status item pause its loading cue while AppKit draws the open-menu highlight.
+    var onOpenChange: ((Bool) -> Void)?
     private var presentation: MenuBarPresentation
     private var isOpen = false
     private var statusItem: NSMenuItem?
@@ -43,8 +45,8 @@ final class MenuBarMenu: NSObject, NSMenuDelegate {
     }
 
     // AppKit owns tracking; these callbacks must not change the menu structure.
-    func menuWillOpen(_ menu: NSMenu) { isOpen = true }
-    func menuDidClose(_ menu: NSMenu) { isOpen = false }
+    func menuWillOpen(_ menu: NSMenu) { isOpen = true; onOpenChange?(true) }
+    func menuDidClose(_ menu: NSMenu) { isOpen = false; onOpenChange?(false) }
 
     private func rebuild() {
         menu.removeAllItems()
