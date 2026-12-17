@@ -72,6 +72,19 @@ final class AudioCaptureEngine {
     private var automaticRebuildsSinceStart = 0
     private static let maximumAutomaticRebuilds = 3
 
+    // MARK: Dead-input fallback state (main actor)
+
+    /// The built-in microphone this session moved to after its Bluetooth input delivered
+    /// nothing. Only for the running session: `stop()` / `cancel()` clear it, and the next
+    /// session follows the user's input choice again.
+    private var sessionFallbackDeviceID: AudioDeviceID?
+    /// Checks, shortly after `start()`, whether the input is actually delivering audio.
+    private var silentInputProbeTask: Task<Void, Never>?
+    /// Long enough for a live microphone's first buffers (~20 ms each) to arrive, short enough
+    /// that a dead one costs the user only the first syllable.
+    private static let silentInputProbeDelay: Duration = .milliseconds(350)
+    private static let log = Logger(subsystem: "com.subralabs.Dictari", category: "audio")
+
     /// Target output format: 16 kHz mono Float32, non-interleaved.
     private let targetFormat: AVAudioFormat = {
         // Force-unwrap is safe: these are always-valid standard PCM parameters.
@@ -174,6 +187,7 @@ final class AudioCaptureEngine {
         routeChangeFinishRequested = false
         idleRebuildTask?.cancel()
         idleRebuildTask = nil
+        clearSessionFallback()
         // A route changed since the graph was prepared: the prepared engine still describes the
         // old device, and starting it either fails or taps with the wrong rate. Rebuilding here
         // costs the cold-start time once, which is better than a failed dictation.
@@ -206,6 +220,7 @@ final class AudioCaptureEngine {
         automaticRebuildsSinceStart = 0
         isRunning = true
         startPump()
+        scheduleSilentInputProbe()
     }
 
     /// Builds the converter, installs the tap and starts the engine on the current graph.
@@ -348,6 +363,7 @@ final class AudioCaptureEngine {
         guard isRunning else { return [] }
         teardownEngine()
         routeChangeFinishRequested = false
+        clearSessionFallback()
         lastSpeechLevel = realtime.speechLevel()
         let samples = realtime.drainSamples()
         realtime.reset()
@@ -359,6 +375,7 @@ final class AudioCaptureEngine {
         guard isRunning else { return }
         teardownEngine()
         routeChangeFinishRequested = false
+        clearSessionFallback()
         realtime.reset()
     }
 
@@ -450,6 +467,101 @@ final class AudioCaptureEngine {
         observeConfigurationChanges(of: fresh)
     }
 
+    // MARK: - Dead-input fallback
+
+    /// Looks at the session's first moments once. See `SilentInputDecision` for why a Bluetooth
+    /// input can accept the capture and then deliver nothing, with no error to react to.
+    private func scheduleSilentInputProbe() {
+        silentInputProbeTask?.cancel()
+        silentInputProbeTask = Task { [weak self] in
+            try? await Task.sleep(for: Self.silentInputProbeDelay)
+            guard let self, !Task.isCancelled, self.isRunning, !self.routeChangeFinishRequested else { return }
+            self.silentInputProbeTask = nil
+            self.checkForDeadInput()
+        }
+    }
+
+    private func checkForDeadInput() {
+        let currentInput = inputDeviceUID.flatMap(Self.audioDeviceID(forUID:)) ?? Self.defaultInputDeviceID()
+        let builtIn = Self.builtInMicrophoneID()
+        let probe = realtime.inputProbe()
+        let decision = SilentInputDecision.decide(
+            inputIsBluetooth: currentInput.map(Self.isBluetooth) ?? false,
+            builtInMicrophoneAvailable: builtIn != nil && builtIn != currentInput,
+            alreadyFellBack: sessionFallbackDeviceID != nil,
+            samplesReceived: probe.samples,
+            peakMagnitude: probe.peak
+        )
+        guard decision == .fallBackToBuiltInMicrophone, let builtIn else { return }
+        Self.log.notice("bluetooth input delivered no audio (samples=\(probe.samples, privacy: .public)); using the built-in microphone for this session")
+        switchRunningSession(to: builtIn)
+    }
+
+    /// Moves the running session to `deviceID` on a fresh engine. The accumulator is kept: what
+    /// it holds is the dead input's silence, harmless to the transcript, and keeping it leaves
+    /// the live-transcription sample offsets continuous.
+    private func switchRunningSession(to deviceID: AudioDeviceID) {
+        stopPump()
+        if engine.isRunning { engine.stop() }
+        engine.inputNode.removeTap(onBus: 0)
+        converter = nil
+        rebuildEngine()
+        sessionFallbackDeviceID = deviceID
+        do {
+            try startCapture()
+            startPump()
+        } catch {
+            // The built-in microphone would not start either: end the session the way a route
+            // change does, so whatever was captured is still transcribed.
+            Self.log.error("built-in microphone fallback failed: \(error.localizedDescription, privacy: .public)")
+            graphIsStale = true
+            routeChangeFinishRequested = true
+            onAutoStop?()
+        }
+    }
+
+    /// Ends this session's fallback. The graph was built for the built-in microphone, so it is
+    /// marked stale: the next `prearm()` / `start()` rebuilds it for the user's own input choice.
+    private func clearSessionFallback() {
+        silentInputProbeTask?.cancel()
+        silentInputProbeTask = nil
+        guard sessionFallbackDeviceID != nil else { return }
+        sessionFallbackDeviceID = nil
+        graphIsStale = true
+    }
+
+    private static func transportType(of device: AudioDeviceID) -> UInt32? {
+        var transport = UInt32(0)
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyTransportType,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        guard AudioObjectGetPropertyData(device, &address, 0, nil, &size, &transport) == noErr else { return nil }
+        return transport
+    }
+
+    private static func isBluetooth(_ device: AudioDeviceID) -> Bool {
+        let transport = transportType(of: device)
+        return transport == kAudioDeviceTransportTypeBluetooth || transport == kAudioDeviceTransportTypeBluetoothLE
+    }
+
+    private static func hasInputStreams(_ device: AudioDeviceID) -> Bool {
+        var size = UInt32(0)
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyStreams,
+            mScope: kAudioObjectPropertyScopeInput,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        return AudioObjectGetPropertyDataSize(device, &address, 0, nil, &size) == noErr && size > 0
+    }
+
+    /// The Mac's own microphone, if it has one (a Mac mini or Mac Pro may not).
+    private static func builtInMicrophoneID() -> AudioDeviceID? {
+        allDeviceIDs().first { transportType(of: $0) == kAudioDeviceTransportTypeBuiltIn && hasInputStreams($0) }
+    }
+
     // MARK: - Level / VAD pump (main actor)
 
     private var pumpGeneration: UInt = 0
@@ -504,12 +616,20 @@ final class AudioCaptureEngine {
     /// when nil) on the engine's audio unit. Best-effort: failures fall back to
     /// the current/default device silently.
     private func applyInputDevice(uid: String?) {
+        // This session already moved off a dead Bluetooth input: stay on the built-in microphone.
+        if let fallback = sessionFallbackDeviceID {
+            setInputDevice(fallback)
+            return
+        }
         // Only override the device when the user explicitly picked a non-default one that
         // resolves. Otherwise leave AVAudioEngine on its native system default — forcing the
         // device (even the default) via AudioUnitSetProperty can break capture (silent input).
-        guard let uid, let deviceID = Self.audioDeviceID(forUID: uid),
-              let audioUnit = engine.inputNode.audioUnit else { return }
+        guard let uid, let deviceID = Self.audioDeviceID(forUID: uid) else { return }
+        setInputDevice(deviceID)
+    }
 
+    private func setInputDevice(_ deviceID: AudioDeviceID) {
+        guard let audioUnit = engine.inputNode.audioUnit else { return }
         var mutableID = deviceID
         AudioUnitSetProperty(
             audioUnit,
@@ -543,6 +663,25 @@ final class AudioCaptureEngine {
     /// Resolves a device UID string to its `AudioDeviceID` by scanning all
     /// hardware devices.
     private static func audioDeviceID(forUID uid: String) -> AudioDeviceID? {
+        var uidAddress = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyDeviceUID,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        for device in allDeviceIDs() {
+            var cfUID: CFString? = nil
+            var uidSize = UInt32(MemoryLayout<CFString?>.size)
+            let status = withUnsafeMutablePointer(to: &cfUID) { ptr -> OSStatus in
+                AudioObjectGetPropertyData(device, &uidAddress, 0, nil, &uidSize, ptr)
+            }
+            if status == noErr, let cfUID, (cfUID as String) == uid {
+                return device
+            }
+        }
+        return nil
+    }
+
+    private static func allDeviceIDs() -> [AudioDeviceID] {
         var size = UInt32(0)
         var listAddress = AudioObjectPropertyAddress(
             mSelector: kAudioHardwarePropertyDevices,
@@ -555,10 +694,10 @@ final class AudioCaptureEngine {
             0,
             nil,
             &size
-        ) == noErr else { return nil }
+        ) == noErr else { return [] }
 
         let count = Int(size) / MemoryLayout<AudioDeviceID>.size
-        guard count > 0 else { return nil }
+        guard count > 0 else { return [] }
         var devices = [AudioDeviceID](repeating: 0, count: count)
         guard AudioObjectGetPropertyData(
             AudioObjectID(kAudioObjectSystemObject),
@@ -567,25 +706,8 @@ final class AudioCaptureEngine {
             nil,
             &size,
             &devices
-        ) == noErr else { return nil }
-
-        var uidAddress = AudioObjectPropertyAddress(
-            mSelector: kAudioDevicePropertyDeviceUID,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
-        )
-
-        for device in devices {
-            var cfUID: CFString? = nil
-            var uidSize = UInt32(MemoryLayout<CFString?>.size)
-            let status = withUnsafeMutablePointer(to: &cfUID) { ptr -> OSStatus in
-                AudioObjectGetPropertyData(device, &uidAddress, 0, nil, &uidSize, ptr)
-            }
-            if status == noErr, let cfUID, (cfUID as String) == uid {
-                return device
-            }
-        }
-        return nil
+        ) == noErr else { return [] }
+        return devices
     }
 
     // MARK: - Realtime processing (nonisolated; runs on the audio thread)
@@ -1020,6 +1142,11 @@ final class RealtimeState: @unchecked Sendable {
     private var incremental = false
     private var streamCursor = 0
 
+    // First-moments probe (see `SilentInputDecision`): every sample the session received and
+    // the loudest one, kept across conversation cuts and cleared only by `reset()`.
+    private var probeSampleCount = 0
+    private var probePeak: Float = 0
+
     // Reference level for normalization: ~ -30 dBFS RMS maps to 1.0.
     // 10^(-30/20) ≈ 0.0316.
     private let referenceRMS = EnergyVoiceActivityPipeline.referenceRMS
@@ -1056,6 +1183,15 @@ final class RealtimeState: @unchecked Sendable {
         hasPendingLevel = false
         voiceActivityPipeline.reset()
         didAutoStop = false
+        probeSampleCount = 0
+        probePeak = 0
+    }
+
+    /// How many samples this session has received and the largest magnitude among them.
+    func inputProbe() -> (samples: Int, peak: Float) {
+        lock.lock()
+        defer { lock.unlock() }
+        return (probeSampleCount, probePeak)
     }
 
     /// Realtime path: append converted samples and update level + VAD.
@@ -1066,9 +1202,11 @@ final class RealtimeState: @unchecked Sendable {
         // Compute sum-of-squares outside the lock (pure local math, no shared
         // state) to minimize the critical section.
         var sumSquares: Float = 0
+        var peak: Float = 0
         for i in 0..<count {
             let v = ptr[i]
             sumSquares += v * v
+            peak = max(peak, abs(v))
         }
         let rms = (sumSquares / Float(count)).squareRoot()
 
@@ -1079,6 +1217,8 @@ final class RealtimeState: @unchecked Sendable {
 
         lock.lock()
         defer { lock.unlock() }
+        probeSampleCount += count
+        if peak > probePeak { probePeak = peak }
         guard count <= sampleCapacity - samples.count, frameLevels.count < frameLevelCapacity else {
             // Do not permit Array's geometric growth in the render callback. The pump delivers
             // this through the ordinary auto-stop route, so all prior audio remains available.

@@ -92,3 +92,73 @@ final class AudioRouteChangePolicyTests: XCTestCase {
         XCTAssertTrue(message.contains("microphone"), message)
     }
 }
+
+/// The first-moments check that rescues a session from an AirPods input that accepted the
+/// capture but delivers nothing (see `SilentInputDecision`).
+final class SilentInputDecisionTests: XCTestCase {
+
+    private func decide(
+        bluetooth: Bool = true, builtIn: Bool = true, fellBack: Bool = false,
+        samples: Int, peak: Float
+    ) -> SilentInputDecision {
+        SilentInputDecision.decide(inputIsBluetooth: bluetooth, builtInMicrophoneAvailable: builtIn,
+                                   alreadyFellBack: fellBack, samplesReceived: samples, peakMagnitude: peak)
+    }
+
+    func testBluetoothInputThatDeliversNothingFallsBack() {
+        XCTAssertEqual(decide(samples: 0, peak: 0), .fallBackToBuiltInMicrophone)
+    }
+
+    func testBluetoothInputThatDeliversExactZerosFallsBack() {
+        XCTAssertEqual(decide(samples: 6_400, peak: 0), .fallBackToBuiltInMicrophone)
+    }
+
+    func testQuietButLiveInputKeepsListening() {
+        // A silent room on a real microphone: noise floor around -80 dBFS, never exact zero.
+        XCTAssertEqual(decide(samples: 6_400, peak: 0.0001), .keepListening)
+    }
+
+    func testWiredOrBuiltInInputIsNeverSwitched() {
+        XCTAssertEqual(decide(bluetooth: false, samples: 0, peak: 0), .keepListening)
+    }
+
+    func testNoBuiltInMicrophoneKeepsListening() {
+        XCTAssertEqual(decide(builtIn: false, samples: 0, peak: 0), .keepListening)
+    }
+
+    func testFallsBackAtMostOncePerSession() {
+        XCTAssertEqual(decide(fellBack: true, samples: 0, peak: 0), .keepListening)
+    }
+}
+
+/// `RealtimeState`'s probe: what the first-moments check reads.
+final class RealtimeInputProbeTests: XCTestCase {
+
+    func testProbeReportsSampleCountAndPeakUntilReset() {
+        let state = RealtimeState(sampleCapacity: 16_000, frameLevelCapacity: 100)
+        XCTAssertEqual(state.inputProbe().samples, 0)
+
+        let zeros = [Float](repeating: 0, count: 160)
+        zeros.withUnsafeBufferPointer { state.append(samples: $0.baseAddress!, count: 160) }
+        XCTAssertEqual(state.inputProbe().samples, 160)
+        XCTAssertEqual(state.inputProbe().peak, 0)
+
+        var quiet = [Float](repeating: 0, count: 160)
+        quiet[7] = -0.002
+        quiet.withUnsafeBufferPointer { state.append(samples: $0.baseAddress!, count: 160) }
+        XCTAssertEqual(state.inputProbe().samples, 320)
+        XCTAssertEqual(state.inputProbe().peak, 0.002, accuracy: 1e-7)
+
+        state.reset()
+        XCTAssertEqual(state.inputProbe().samples, 0)
+        XCTAssertEqual(state.inputProbe().peak, 0)
+    }
+
+    func testCuttingASegmentDoesNotResetTheProbe() {
+        let state = RealtimeState(sampleCapacity: 16_000, frameLevelCapacity: 100)
+        let tone = [Float](repeating: 0.1, count: 160)
+        tone.withUnsafeBufferPointer { state.append(samples: $0.baseAddress!, count: 160) }
+        _ = state.cutSegment(vadEnabled: false)
+        XCTAssertEqual(state.inputProbe().samples, 160)
+    }
+}

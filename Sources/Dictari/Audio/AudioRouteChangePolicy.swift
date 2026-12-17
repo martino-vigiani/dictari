@@ -77,3 +77,33 @@ enum TapFormatDecision: Equatable, Sendable {
         return alreadyRebuilt ? .useHardwareFormat : .rebuildGraph
     }
 }
+
+/// What to do when a session's first moments show whether the microphone is really delivering.
+///
+/// With AirPods, macOS can accept the capture and then never feed it: on 17/12/2026 one AirPod
+/// out of the ear left coreaudiod logging `HFPInputShimDevice StartIO without owning airpod`
+/// while `AVAudioEngine.start()` succeeded, no configuration change arrived, and three dictations
+/// in a row recorded nothing. No error ever reaches the app, so the only signal is the audio
+/// itself: no buffers at all, or buffers of exact digital zero. A real microphone in a silent
+/// room never produces exact zero (its noise floor is always above it), so this cannot fire on a
+/// user who simply has not started speaking yet.
+enum SilentInputDecision: Equatable, Sendable {
+    /// The input is live, or switching would not help: leave the session alone.
+    case keepListening
+    /// The Bluetooth input is dead: carry on this session on the Mac's built-in microphone.
+    /// The user's choice ("System Default" or a named device) is untouched; the next session
+    /// follows it again.
+    case fallBackToBuiltInMicrophone
+
+    static func decide(
+        inputIsBluetooth: Bool,
+        builtInMicrophoneAvailable: Bool,
+        alreadyFellBack: Bool,
+        samplesReceived: Int,
+        peakMagnitude: Float
+    ) -> SilentInputDecision {
+        guard inputIsBluetooth, builtInMicrophoneAvailable, !alreadyFellBack else { return .keepListening }
+        let inputIsDead = samplesReceived == 0 || peakMagnitude == 0
+        return inputIsDead ? .fallBackToBuiltInMicrophone : .keepListening
+    }
+}
