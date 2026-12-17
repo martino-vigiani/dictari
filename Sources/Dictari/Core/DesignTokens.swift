@@ -146,9 +146,16 @@ enum Motion {
     /// from `pillExit` so the two can never drift apart.
     static var pillExitMilliseconds: Double { pillExit * 1000 + 40 }
 
-    /// The pill's own dismissal: a short, firm ease-out. Springs overshoot, and an element
-    /// that bounces on its way out reads as indecisive.
-    static let pillDismiss = Animation.easeOut(duration: pillExit)
+    /// The pill changes shape many times a day (idle → listening → transcribing → result), so its
+    /// morph must settle without overshoot. `morph`/`appear` stay springier for onboarding.
+    static let pillMorph = Animation.spring(response: 0.36, dampingFraction: 0.86)
+    static let pillAppear = Animation.spring(response: 0.30, dampingFraction: 0.90)
+    /// Entrance starts just under full size: enough to read as arriving, not as growing from nothing.
+    static let pillEnterScale: CGFloat = 0.95
+
+    /// The pill's own dismissal: a short, firm ease-out (same curve as the window fade in
+    /// PillController). Springs overshoot, and an element that bounces on its way out reads as indecisive.
+    static let pillDismiss = Animation.timingCurve(0.23, 1, 0.32, 1, duration: pillExit)
 
     /// Returns an animation that collapses to a quick cross-fade under Reduce Motion.
     static func reduced(_ base: Animation, reduceMotion: Bool) -> Animation {

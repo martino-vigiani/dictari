@@ -24,15 +24,16 @@ struct PillView: View {
             ZStack(alignment: .top) {
                 content
                     .id(presentationID)
-                    .transition(.opacity)
+                    .transition(contentTransition)
             }
+            // Kept: it opens the transaction; the curves attached to the transition take over.
             .animation(Motion.reduced(Motion.snap, reduceMotion: reduceMotion), value: presentationID)
         }
-            .animation(reduceMotion ? nil : (app.pillVisible ? Motion.morph : Motion.pillDismiss), value: renderedSize)
-            .scaleEffect(reduceMotion || app.pillVisible ? 1 : 0.86, anchor: shellAnchor)
+            .animation(reduceMotion ? nil : (app.pillVisible ? Motion.pillMorph : Motion.pillDismiss), value: renderedSize)
+            .scaleEffect(reduceMotion || app.pillVisible ? 1 : Motion.pillEnterScale, anchor: shellAnchor)
             .opacity(app.pillVisible ? 1 : 0)
             .animation(
-                Motion.reduced(app.pillVisible ? Motion.appear : Motion.pillDismiss,
+                Motion.reduced(app.pillVisible ? Motion.pillAppear : Motion.pillDismiss,
                                reduceMotion: reduceMotion),
                 value: app.pillVisible
             )
@@ -93,10 +94,25 @@ struct PillView: View {
         }
     }
 
+    /// New artwork waits for the shell to start growing so the edges never cut into it; the old
+    /// artwork leaves fast so it is not squeezed by a shrinking shell. Under Reduce Motion the
+    /// shell jumps, so the old artwork must vanish with it instead of dissolving inside the new shape.
+    private var contentTransition: AnyTransition {
+        if reduceMotion {
+            return .asymmetric(insertion: .opacity.animation(.easeInOut(duration: 0.1)),
+                               removal: .identity)
+        }
+        return .asymmetric(
+            insertion: .opacity.animation(.easeOut(duration: 0.18).delay(0.06)),
+            removal: .opacity.animation(.easeOut(duration: 0.10))
+        )
+    }
+
     private var presentationID: String {
         switch app.state {
-        case .idle, .cancelled: return app.pillExpanded ? "menu" : "idle"
-        case .listening: return app.conversationPillLayout == .none ? "listening" : "conversation"
+        // The orb shows the same disc idle and listening: one id, so dictation start does not crossfade it.
+        case .idle, .cancelled: return app.pillExpanded ? "menu" : (isOrb ? "orb" : "idle")
+        case .listening: return app.conversationPillLayout == .none ? (isOrb ? "orb" : "listening") : "conversation"
         case .transcribing: return "processing"
         case .success(let kind):
             if app.pillWritingVisible { return "writing" }
