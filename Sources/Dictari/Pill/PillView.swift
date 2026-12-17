@@ -381,9 +381,10 @@ struct PillView: View {
 
     @ViewBuilder private var dotsPill: some View {
         if isOrb {
-            PillProcessingIndicator(isRevising: app.isRevising, isActive: app.pillVisible)
-                .frame(width: app.isRevising ? 26 : 24, height: 16)
+            // The disc keeps its size; only the glyphs cross-fade (see `processingGlyph`).
+            processingGlyph(width: app.isRevising ? 26 : 24)
                 .frame(width: PillGeometry.orbWidth, height: PillGeometry.orbWidth)
+                .animation(Motion.reduced(Motion.swap, reduceMotion: reduceMotion), value: app.isRevising)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(app.isRevising ? "Revising text on your Mac" : "Transcribing")
         } else {
@@ -393,14 +394,18 @@ struct PillView: View {
 
     private var dotsCapsule: some View {
         HStack(spacing: 8) {
-            PillProcessingIndicator(isRevising: app.isRevising, isActive: app.pillVisible)
-                .frame(width: app.isRevising ? 38 : 24, height: 16)
+            processingGlyph(width: app.isRevising ? 38 : 24)
             if isExpandedStyle {
                 Text(app.isRevising ? "Revising" : "Transcribing")
                     .font(Typo.pillControl)
                     .foregroundStyle(Mono.pillOn(0.72))
+                    .contentTransition(.opacity)
             }
         }
+        // The revision shortcut switches Transcribing → Revising mid-processing: width, glyph
+        // and label used to change in the same frame. One short ease-in-out carries all three;
+        // Reduce Motion keeps only a 0.1 s fade.
+        .animation(Motion.reduced(Motion.swap, reduceMotion: reduceMotion), value: app.isRevising)
             .frame(
                 width: isExpandedStyle
                     ? PillGeometry.expandedTranscribingWidth
@@ -409,6 +414,18 @@ struct PillView: View {
             )
                 .accessibilityElement(children: .ignore)
             .accessibilityLabel(app.isRevising ? "Revising text on your Mac" : "Transcribing")
+    }
+
+    /// The processing indicator, re-created when revision starts so the dots and the text
+    /// strokes cross-fade instead of swapping drawings. The frame sits outside the ZStack,
+    /// so its width animates while both glyphs fill it.
+    private func processingGlyph(width: CGFloat) -> some View {
+        ZStack {
+            PillProcessingIndicator(isRevising: app.isRevising, isActive: app.pillVisible)
+                .id(app.isRevising)
+                .transition(.opacity)
+        }
+        .frame(width: width, height: 16)
     }
 
     /// Near the cursor, the text that was just inserted, where the pill stopped.
