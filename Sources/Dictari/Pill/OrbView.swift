@@ -20,6 +20,9 @@ struct OrbView: View {
     var levels: LevelBuffer
     var isActive: Bool
     var tint: Color = .white
+    /// Listening with the pointer over the disc: the bars give way to a stop mark, because a
+    /// click finishes and `.help` never shows in a panel that does not become key.
+    var showsStop: Bool = false
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -59,6 +62,13 @@ struct OrbView: View {
         smoothing.lastTime = time
         if dt <= 0 || dt > 0.1 { dt = 1.0 / 60.0 }
 
+        // Hovering the listening disc turns its bars into a stop mark: the click finishes.
+        let stopTarget: CGFloat = showsStop && isActive ? 1 : 0
+        // Inactive frames are the last until listening resumes (paused timeline): snap, as the bars do.
+        let stopK: CGFloat = reduceMotion || !isActive ? 1 : 1 - exp(-dt / 0.035)
+        smoothing.stopMix += (stopTarget - smoothing.stopMix) * min(1, stopK)
+        let stopMix = smoothing.stopMix
+
         // The timeline is paused while idle, so this frame is the last one drawn until the
         // orb activates again: settle the bars instead of freezing them mid-decay.
         if !isActive {
@@ -90,7 +100,7 @@ struct OrbView: View {
         // was ~600 CGPath allocations a second at 120 Hz, against this file's own
         // no-per-frame-allocation rule (WaveformView already draws this way).
         var bars = Path()
-        let shading = GraphicsContext.Shading.color(tint.opacity(isActive ? 0.95 : 0.4))
+        let shading = GraphicsContext.Shading.color(tint.opacity((isActive ? 0.95 : 0.4) * (1 - stopMix)))
 
         for index in 0..<count {
             // Centre bars carry more of the level than the outer ones, which is what makes a
@@ -124,6 +134,14 @@ struct OrbView: View {
             x += barWidth + spacing
         }
         context.fill(bars, with: shading)
+
+        if stopMix > 0.01 {
+            let side = diameter * 0.32 * (0.9 + 0.1 * stopMix)
+            let stop = Path(roundedRect: CGRect(x: center.x - side / 2, y: center.y - side / 2,
+                                                width: side, height: side),
+                            cornerRadius: 3)
+            context.fill(stop, with: .color(tint.opacity(0.95 * stopMix)))
+        }
     }
 }
 
@@ -136,4 +154,6 @@ private final class OrbSmoothing {
 
     var heights: [CGFloat] = Array(repeating: 0, count: OrbSmoothing.barCount)
     var lastTime: TimeInterval = 0
+    /// 0 = bars, 1 = stop mark. Time-smoothed like the bars.
+    var stopMix: CGFloat = 0
 }

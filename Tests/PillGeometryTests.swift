@@ -48,9 +48,12 @@ final class PillGeometryTests: XCTestCase {
                 "listening width mismatch for \(style)"
             )
 
-            let transcribingWidth = style == .expanded
-                ? PillGeometry.expandedTranscribingWidth
-                : PillGeometry.transcribingWidth
+            let transcribingWidth: CGFloat
+            switch style {
+            case .compact: transcribingWidth = PillGeometry.transcribingWidth
+            case .expanded: transcribingWidth = PillGeometry.expandedTranscribingWidth
+            case .orb: transcribingWidth = PillGeometry.orbWidth
+            }
             XCTAssertEqual(
                 PillGeometry.visibleWidth(state: .transcribing, style: style, isExpanded: false),
                 transcribingWidth,
@@ -156,7 +159,7 @@ final class PillGeometryTests: XCTestCase {
                         idleMenuExpanded: false,
                         transcriptExpanded: false
                     ),
-                    28,
+                    state == .transcribing && style == .orb ? PillGeometry.orbWidth : 28,
                     "fixed height mismatch for \(state) / \(style)"
                 )
             }
@@ -181,6 +184,13 @@ final class PillGeometryTests: XCTestCase {
             ),
             220
         )
+    }
+
+    func testOrbRestsAsADiscAndOtherStylesAsTheCapsule() {
+        XCTAssertEqual(PillGeometry.restingSize(style: .orb),
+                       CGSize(width: PillGeometry.orbWidth, height: PillGeometry.orbWidth))
+        XCTAssertEqual(PillGeometry.restingSize(style: .compact), CGSize(width: 62, height: 26))
+        XCTAssertEqual(PillGeometry.restingSize(style: .expanded), CGSize(width: 62, height: 26))
     }
 
     func testVisibleRectFitsInsidePanelWithRequiredMarginsForEveryPreset() {

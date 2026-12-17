@@ -243,6 +243,9 @@ final class AppCoordinator {
     /// box, simply vanished. PillController flips this and orders the window out only once the
     /// content has finished animating away.
     private(set) var pillVisible = false
+    /// The pointer is over the drawn pill. From the controller's boundary check, because SwiftUI
+    /// hover is unreliable in a panel that is click-through most of the time.
+    private(set) var pillPointerInside = false
     /// Per-model preparation state for Settings and onboarding. Candidate work is separate
     /// from `modelState`, so a failed switch never makes the working active model unavailable.
     private(set) var modelDownloadState: ModelDownloadState = .idle
@@ -2281,9 +2284,15 @@ final class AppCoordinator {
         scheduleHide(after: 0)
     }
 
+    /// Hiding resets hover without touching the auto-hide, which `pillPointerDidChange` would re-arm.
+    func clearPillPointer() {
+        if pillPointerInside { pillPointerInside = false }
+    }
+
     /// Reported by PillController when the pointer crosses the drawn pill's edge. Hovering the
     /// copied pill pauses its auto-hide so Copy/Expand/Close stay reachable; leaving re-arms it.
     func pillPointerDidChange(inside: Bool) {
+        if pillPointerInside != inside { pillPointerInside = inside }
         switch TranscriptPillPolicy.hoverAction(
             isCopiedState: transcriptCardVisible,
             writingVisible: pillWritingVisible,

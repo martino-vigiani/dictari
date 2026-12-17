@@ -52,6 +52,8 @@ enum PillGeometry {
             case .orb: return orbWidth
             }
         case .transcribing:
+            // The orb stays a disc for the whole dictation; the dots fit inside it.
+            if style == .orb { return orbWidth }
             return style == .expanded ? expandedTranscribingWidth : transcribingWidth
         case .success(let kind) where insertedTranscript && InsertedTranscriptPolicy.canShow(kind):
             return transcriptExpanded ? expandedTranscriptWidth : transcriptWidth
@@ -84,12 +86,20 @@ enum PillGeometry {
             }
         case .success(let kind) where insertedTranscript && InsertedTranscriptPolicy.canShow(kind):
             return transcriptExpanded ? expandedTranscriptHeight : collapsedTranscriptHeight
+        case .transcribing where style == .orb:
+            return orbWidth
         case .transcribing, .success(.inserted), .success(.pastedUnverified),
              .success(.submitFailed), .error:
             return 28
         case .success(.copiedToClipboard):
             return transcriptExpanded ? expandedTranscriptHeight : collapsedTranscriptHeight
         }
+    }
+
+    /// The shape a hidden pill rests at: entrance grows from it, dismissal contracts to it.
+    /// The orb rests as its own disc, so it never passes through a capsule.
+    static func restingSize(style: PillStyle) -> CGSize {
+        style == .orb ? CGSize(width: orbWidth, height: orbWidth) : CGSize(width: idleWidth, height: 26)
     }
 
     /// The drawn size, for the view and the controller alike. Kept in one place because the

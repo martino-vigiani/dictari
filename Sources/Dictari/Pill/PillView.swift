@@ -77,10 +77,11 @@ struct PillView: View {
         )
     }
 
-    // A hidden presentation rests at the small capsule, so first appearance grows from its
-    // anchor and dismissal contracts there before the window disappears.
+    // A hidden presentation rests at its resting shape (the capsule, or the orb's own disc), so
+    // first appearance grows from its anchor and dismissal contracts there before the window
+    // disappears.
     private var renderedSize: CGSize {
-        app.pillVisible ? shellSize : CGSize(width: PillGeometry.idleWidth, height: 26)
+        app.pillVisible ? shellSize : PillGeometry.restingSize(style: app.settings.data.pillStyle)
     }
 
     private var shellAnchor: UnitPoint {
@@ -183,7 +184,8 @@ struct PillView: View {
     }
 
     private var orbArtwork: some View {
-        OrbView(levels: app.levels, isActive: app.state == .listening)
+        OrbView(levels: app.levels, isActive: app.state == .listening,
+                showsStop: app.state == .listening && app.pillPointerInside)
             .frame(width: PillGeometry.orbWidth, height: PillGeometry.orbWidth)
             .contentShape(Circle())
             .accessibilityElement(children: .ignore)
@@ -361,7 +363,19 @@ struct PillView: View {
         .help(label)
     }
 
-    private var dotsPill: some View {
+    @ViewBuilder private var dotsPill: some View {
+        if isOrb {
+            PillProcessingIndicator(isRevising: app.isRevising, isActive: app.pillVisible)
+                .frame(width: app.isRevising ? 26 : 24, height: 16)
+                .frame(width: PillGeometry.orbWidth, height: PillGeometry.orbWidth)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(app.isRevising ? "Revising text on your Mac" : "Transcribing")
+        } else {
+            dotsCapsule
+        }
+    }
+
+    private var dotsCapsule: some View {
         HStack(spacing: 8) {
             PillProcessingIndicator(isRevising: app.isRevising, isActive: app.pillVisible)
                 .frame(width: app.isRevising ? 38 : 24, height: 16)

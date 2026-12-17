@@ -448,6 +448,7 @@ final class PillController {
         // Deliberately not reported: a hiding pill must not re-arm the auto-hide it is running.
         // The coordinator clears its hover pause itself whenever the state changes.
         pointerInside = false
+        coordinator.clearPillPointer()
     }
 
     private func startDisplayLinkIfNeeded() {
