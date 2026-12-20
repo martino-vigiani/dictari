@@ -14,8 +14,14 @@ set -e
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 PROJ_DIR="$(cd -- "$SCRIPT_DIR/.." && pwd -P)"
-SIGN_ID="${DICTARI_SIGN_IDENTITY:-}"
-EXPECTED_TEAM_ID="${DICTARI_TEAM_ID:-}"
+# The environment wins; otherwise the untracked Local.xcconfig (see Local.xcconfig.example).
+LOCAL_CONFIG="$PROJ_DIR/Local.xcconfig"
+local_setting() {
+  [ -f "$LOCAL_CONFIG" ] || return 0
+  sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*//p" "$LOCAL_CONFIG" | tail -n 1 | sed 's/[[:space:]]*$//'
+}
+SIGN_ID="${DICTARI_SIGN_IDENTITY:-$(local_setting DICTARI_SIGN_IDENTITY)}"
+EXPECTED_TEAM_ID="${DICTARI_TEAM_ID:-$(local_setting DICTARI_TEAM_ID)}"
 # This script owns the developer copy in /Applications and always builds Debug: it is the
 # configuration that carries the DEBUG condition and the development-only behaviour. Release
 # artifacts come from release.sh and must not replace the local development copy.
@@ -31,7 +37,7 @@ if [ -z "$SIGN_ID" ]; then
   RUNTIME_OPTS=()
   echo "warning: DICTARI_SIGN_IDENTITY is not set; building with an ad-hoc signature." >&2
   echo "         macOS will ask for Microphone and Accessibility again after every rebuild." >&2
-  echo "         Set DICTARI_SIGN_IDENTITY and DICTARI_TEAM_ID to keep the grants." >&2
+  echo "         Set DICTARI_SIGN_IDENTITY and DICTARI_TEAM_ID (environment or Local.xcconfig) to keep the grants." >&2
 elif ! security find-identity -v -p codesigning | grep -Fq "$SIGN_ID"; then
   echo "Signing identity not found in the keychain: $SIGN_ID" >&2
   exit 1

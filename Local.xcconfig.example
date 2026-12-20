@@ -6,6 +6,9 @@
 
 DICTARI_SIGN_IDENTITY = Developer ID Application: Your Name (TEAMID)
 
+// The team of that identity. scripts/build-run.sh refuses to install a build signed by another.
+DICTARI_TEAM_ID = TEAMID
+
 // With a real identity, sign Xcode builds with the hardened runtime too, like releases.
 DICTARI_HARDENED_RUNTIME = YES
 DICTARI_CODE_SIGN_FLAGS = --options=runtime
