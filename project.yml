@@ -135,8 +135,8 @@ targets:
       - path: Sources/Dictari/Injection/TextInjector.swift
       - path: Sources/Dictari/Injection/FocusInspector.swift
       - path: Sources/Dictari/Injection/LiveTyper.swift
+      - path: Sources/Dictari/Injection/UserInputMonitor.swift
       - path: Sources/Dictari/Hotkey/HotkeyManager.swift
-      - path: Sources/Dictari/Hotkey/ModifierTapGesture.swift
       - path: Sources/Dictari/Audio/AudioCaptureEngine.swift
       - path: Sources/Dictari/Audio/AudioRouteChangePolicy.swift
       - path: Sources/Dictari/Agents/AgentProposalStore.swift

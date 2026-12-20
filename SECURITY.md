@@ -16,8 +16,9 @@ person, so please allow a few days.
 Dictari is a local app, but it touches sensitive parts of macOS. Reports about these are the most
 useful:
 
-- **Event tap and Accessibility.** The global shortcut uses a `CGEventTap`, and text delivery
-  posts synthetic key events and paste commands into other apps.
+- **Global shortcut and Accessibility.** The global shortcut is registered with the system
+  hotkey service (Dictari does not observe other keystrokes), and text delivery posts synthetic
+  key events and paste commands into other apps.
 - **Local MCP server.** An optional server on `127.0.0.1` that lets AI agents read transcripts,
   statistics, media and vocabulary. It is off by default and every request needs a bearer token.
   Token handling, host and origin checks, and the access switches are all in scope.

@@ -32,7 +32,7 @@ enum PermissionIssue: String, Identifiable, Sendable, CaseIterable {
     var detail: String {
         switch self {
         case .accessibility:
-            return String(localized: "Without it the keyboard shortcut does nothing and dictated text cannot be inserted into other apps.",
+            return String(localized: "Without it dictated text cannot be inserted into other apps.",
                           comment: "Why Accessibility permission is needed")
         case .microphone:
             return String(localized: "Without it Dictari cannot hear you.", comment: "Why Microphone permission is needed")

@@ -53,7 +53,7 @@ xcodebuild ... test -only-testing:DictariTests/HotkeyMatchingTests/testSwallowsT
 ```
 
 The test target is **host-less by design**: it compiles a hand-picked subset of `Sources/` directly
-(listed in `project.yml`), so tests run inside `xctest` with no app launch, no event tap, no TCC
+(listed in `project.yml`), so tests run inside `xctest` with no app launch, no global shortcut, no TCC
 prompts. Consequence: a new file is only testable once it is added to the `DictariTests` sources
 list. UI, `AppCoordinator` and menu-bar code are deliberately excluded.
 
@@ -83,7 +83,7 @@ DICTARI_SETTINGS_PERF=/tmp/perf.json /path/to/Debug/Dictari.app/Contents/MacOS/D
 
 To profile it, start it directly and `xcrun xctrace record --attach <pid>` or `sample <pid>`. Never
 `xctrace --launch` it: LaunchServices resolves the bundle id and starts the installed
-`/Applications/Dictari.app` copies, with event taps, instead.
+`/Applications/Dictari.app` copies, with their global shortcuts, instead.
 
 ## Localization
 
@@ -115,11 +115,14 @@ the component mechanical.
 
 Components:
 
-- `Hotkey/HotkeyManager` — global `CGEventTap`. Needs Accessibility; if missing at launch the
-  coordinator polls until granted and arms without a restart. The C tap callback can't capture
-  `self`: it bridges via an `Unmanaged` `RoutingBox` in `userInfo`, decides *synchronously* whether
-  to swallow the event from a lock-guarded `Sendable` snapshot, then hops to `MainActor` for side
-  effects. Keep that split — never touch actor-isolated state from the tap.
+- `Hotkey/HotkeyManager` — global shortcuts registered with Carbon `RegisterEventHotKey`. Dictari
+  never watches the keyboard: macOS reports only presses and releases of the registered
+  combinations, so no permission is needed, Secure Event Input does not pause the shortcut and
+  nothing of ours sits in the input path. The cancel shortcut (bare Escape by default) is
+  registered only while there is a session to cancel. The price, deliberately paid: no
+  shortcuts made of a bare modifier key (`Shortcut.isRegistrableGlobalHotkey`), and no holding
+  back a Return pressed while the transcript is written (the deferred-submit calls are inert
+  stubs). Do not bring back a `CGEventTap`.
 - `Audio/AudioCaptureEngine` — `AVAudioEngine` → 16 kHz mono Float32, level stream, VAD auto-stop.
   Class is `@MainActor`, but the tap closure runs on a realtime thread: all realtime state lives in
   one `@unchecked Sendable` `RealtimeState` guarded by `os_unfair_lock`, with tiny critical sections
@@ -139,10 +142,11 @@ Components:
   disabled under XCTest (`postsSyntheticInput`).
 - `Injection/LiveTyper` + `Core/LiveTyping` — opt-in Live Typing (off by default). Streaming hypotheses from
   `ChunkedStreamingSession` are turned into Backspace + Unicode key edits by the pure
-  `LiveTypingPlanner`; `LiveTypingPolicy` stops the session on any user key/click (counted
-  lock-free by the hotkey tap via `UserInputMonitor`), app switch, secure input or a
-  non-editable/secure focus. Posted events carry `SyntheticInputMarker.liveTyping` so the tap
-  ignores them. This is separate from the paste path; it does not gate or change it.
+  `LiveTypingPlanner`; `LiveTypingPolicy` stops the session on any user key/click, app switch,
+  secure input or a non-editable/secure focus. `Injection/UserInputMonitor` detects the key/click
+  from the HID idle timer (*when* the last hardware event happened, never which key) and leaves
+  out Dictari's own shortcut presses and pill clicks. This is separate from the paste path; it
+  does not gate or change it.
 - `Pill/PillController` — a non-activating `NSPanel` overlay. It must never become key/main or
   activate the app; only the pill's own rect is interactive, everything else passes clicks through.
   It also allows the panel to hang off-screen (`constrainFrameRect` override) and clamps the visible
@@ -162,7 +166,7 @@ publishing them re-invalidated the view tree for nothing. Keep it `@ObservationI
 - **Monochrome only.** `Core/DesignTokens.swift` is the single source of truth: use `Mono.*` /
   `Color.adaptive`. No raw colors, no system tints, no accent color. The pill is always a dark
   capsule in both appearances.
-- Startup side effects are gated: nothing installs an event tap, opens the mic or downloads a model
+- Startup side effects are gated: nothing registers a global shortcut, opens the mic or downloads a model
   under XCTest (`AppDelegate.isRunningTests`) or in self-test mode.
 - Comments here explain *why* a non-obvious choice was made (concurrency invariants, TCC, focus
   behaviour). When changing such code, update the reasoning rather than deleting it.

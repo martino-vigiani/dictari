@@ -382,8 +382,8 @@ final class AppCoordinator {
         let engine: any TranscriptionEngine
     }
     private var preparedModelActivation: PreparedModelActivation?
-    /// Prevents permission polling or availability callbacks from resurrecting the global tap
-    /// after AppKit has begun its asynchronous save-before-quit phase.
+    /// Prevents availability callbacks or a settings push from re-registering the global
+    /// shortcuts after AppKit has begun its asynchronous save-before-quit phase.
     private var isTerminating = false
 
     /// Debug builds never install updates from the public feed (see `init`).
@@ -430,8 +430,8 @@ final class AppCoordinator {
         _ = pill
         menuBar.install()
         refreshRecoveries()
-        // The global hotkey (CGEventTap) and text injection both need Accessibility —
-        // prompt up front so ⌥Space actually works instead of failing silently.
+        // Text injection needs Accessibility (the global shortcut does not) — prompt up front
+        // so dictated text is inserted instead of silently landing on the clipboard.
         // Only once onboarding is behind us. On a first run, onboarding explains what
         // Accessibility is for before asking — a system dialog that appears with no
         // explanation is the one most people deny.
@@ -455,36 +455,20 @@ final class AppCoordinator {
         recordOperationalDiagnostic(.servicesStarted)
     }
 
-    /// Arm the global hotkey. If Accessibility isn't granted yet, poll until the user
-    /// grants it and then arm — no app restart required.
+    /// Register the global shortcuts. They need no permission; this fails only when another
+    /// app already holds the dictation combination, and choosing a different one in Settings
+    /// registers it (`HotkeyManager.setDictationShortcut`).
     private func ensureHotkey() {
         guard !isTerminating else { return }
         do {
             try hotkey.start()
-            // Not `true`: under Secure Event Input `start()` returns without arming the tap.
             hotkeyArmed = hotkey.isAvailable
             hotkeyUnavailability = hotkey.unavailability
             hotkeyIssue = nil
         } catch {
             hotkeyArmed = false
+            hotkeyUnavailability = hotkey.unavailability
             hotkeyIssue = error.localizedDescription
-            Task { @MainActor [weak self] in
-                while let self, !TextInjector.hasAccessibilityPermission() {
-                    try? await Task.sleep(for: .seconds(1.5))
-                    self.refreshPermissions()
-                }
-                guard let self, !self.isTerminating else { return }
-                do {
-                    try self.hotkey.start()
-                    self.hotkeyArmed = self.hotkey.isAvailable
-                    self.hotkeyUnavailability = self.hotkey.unavailability
-                    self.hotkeyIssue = nil
-                } catch {
-                    self.hotkeyArmed = false
-                    self.hotkeyIssue = error.localizedDescription
-                }
-                self.refreshPermissions()
-            }
         }
     }
 
@@ -2009,7 +1993,7 @@ final class AppCoordinator {
     /// Local calls only (no Accessibility IPC): cheap enough for every hypothesis.
     private func liveTypingConditions(for session: LiveTypingSession) -> LiveTypingConditions {
         LiveTypingConditions(
-            userInputSinceStart: UserInputMonitor.shared.snapshot != session.inputBaseline,
+            userInputSinceStart: UserInputMonitor.shared.hasInput(since: session.inputBaseline),
             frontmostAppUnchanged: liveTyper.frontmostProcessIdentifier() == session.processIdentifier,
             secureInputEnabled: liveTyper.secureInputEnabled(),
             focus: session.focus,
@@ -2094,8 +2078,8 @@ final class AppCoordinator {
 
     func quit() { NSApp.terminate(nil) }
 
-    /// AppKit can keep the process alive while settings/history flush. Remove the active event tap
-    /// before that wait so quitting can never leave an invisible Dictari in the keyboard path.
+    /// AppKit can keep the process alive while settings/history flush. Unregister the global
+    /// shortcuts before that wait so a quitting Dictari never keeps a combination from other apps.
     func beginTermination() {
         guard !isTerminating else { return }
         isTerminating = true
@@ -2310,7 +2294,7 @@ final class AppCoordinator {
         }
     }
 
-    /// The tap only claims the cancel shortcut while there is something to cancel — it
+    /// The cancel shortcut is registered only while there is something to cancel — it
     /// defaults to a bare Escape, and holding that claim permanently would remove Escape
     /// from every other application on the machine. See `HotkeyManager.setDictating`.
     private func syncCancelClaim() {

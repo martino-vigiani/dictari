@@ -584,7 +584,8 @@ enum AppAttentionReason {
 }
 
 /// Why the global shortcut cannot receive events. Only Secure Event Input has a cause the user
-/// can act on: macOS withholds every keystroke from event taps until the app holding it lets go.
+/// could act on: macOS withheld every keystroke from the old event tap until the app holding it
+/// let go. Registered hotkeys are not affected, so `HotkeyManager` now reports only `.other`.
 enum HotkeyUnavailability: Equatable, Sendable {
     /// Another process holds Secure Event Input; `owner` is the name worth showing, if any.
     case secureInput(owner: String?)
@@ -1038,6 +1039,17 @@ struct Shortcut: Codable, Equatable, Sendable {
         if allowBareEscape, keyCode == Self.escape.keyCode { return true }
         return Self.functionKeyCodes.contains(keyCode)
     }
+
+    /// What the system hotkey service can register: a safe combination whose key is not itself a
+    /// modifier. A bare tap of ⌥ or Fn can only be detected by watching the keyboard, which
+    /// Dictari no longer does (see `HotkeyManager`).
+    func isRegistrableGlobalHotkey(allowBareEscape: Bool = false) -> Bool {
+        isSafeGlobalHotkey(allowBareEscape: allowBareEscape) && !Self.modifierKeyCodes.contains(keyCode)
+    }
+
+    /// Virtual key codes of the modifier keys themselves (shift/control/option/command, both
+    /// sides, caps lock and Fn).
+    static let modifierKeyCodes: Set<UInt16> = [54, 55, 56, 57, 58, 59, 60, 61, 62, 63]
 
     static let functionKeyCodes: Set<UInt16> = [
         122, 120, 99, 118, 96, 97, 98, 100, 101, 109,

@@ -14,7 +14,6 @@
 // below are strict: a keystroke into the wrong place is not reversible by us.
 
 import Foundation
-import Synchronization
 
 // MARK: - Edits
 
@@ -230,36 +229,11 @@ enum LiveTypingPolicy {
     }
 }
 
-// MARK: - User input, observed from the event tap
+// MARK: - Synthetic input
 
 /// Marks every key event Dictari's live typer posts (`CGEventField.eventSourceUserData`), so
-/// the global event tap can tell them from the user's own keystrokes and skip them.
+/// its own keystrokes can always be told from the user's.
 enum SyntheticInputMarker {
     /// "DICTARI" in ASCII: arbitrary, but no other process has a reason to use it.
     static let liveTyping: Int64 = 0x44_49_43_54_41_52_49
-}
-
-/// Two monotonic counters bumped by the hotkey event tap for every *user* key press and mouse
-/// button press it lets through. Lock-free on purpose: the tap sees every keystroke on the
-/// machine and must not take a lock or hop to the main actor per event. Readers compare a
-/// snapshot taken when live typing started with one taken before each write.
-final class UserInputMonitor: Sendable {
-    static let shared = UserInputMonitor()
-
-    struct Snapshot: Equatable, Sendable {
-        let keys: UInt64
-        let pointer: UInt64
-    }
-
-    private let keys = Atomic<UInt64>(0)
-    private let pointer = Atomic<UInt64>(0)
-
-    init() {}
-
-    func noteKeyPress() { keys.add(1, ordering: .relaxed) }
-    func notePointerPress() { pointer.add(1, ordering: .relaxed) }
-
-    var snapshot: Snapshot {
-        Snapshot(keys: keys.load(ordering: .relaxed), pointer: pointer.load(ordering: .relaxed))
-    }
 }

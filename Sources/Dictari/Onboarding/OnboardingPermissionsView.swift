@@ -126,8 +126,8 @@ struct OnboardingPermissionsView: View {
         static let micTitle = String(localized: "Microphone", comment: "Onboarding, permissions step")
         static let micReason = String(localized: "Record your dictation.", comment: "Onboarding, permissions step")
         static let accessibilityTitle = String(localized: "Accessibility", comment: "Onboarding, permissions step")
-        static let accessibilityReason = String(localized: "Use shortcuts and insert text into selected fields in other apps.", comment: "Onboarding, permissions step")
-        static let accessibilityLater = String(localized: "You can allow Accessibility later. Until then, the shortcut won't work and Dictari will copy text instead.",
+        static let accessibilityReason = String(localized: "Insert text into selected fields in other apps.", comment: "Onboarding, permissions step")
+        static let accessibilityLater = String(localized: "You can allow Accessibility later. Until then, Dictari will copy text instead of inserting it.",
                                                comment: "Onboarding, permissions step")
         static let allow = String(localized: "Allow", comment: "Onboarding, permissions step")
         static let openSettings = String(localized: "Open Settings", comment: "Onboarding, permissions step")

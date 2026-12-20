@@ -197,8 +197,8 @@ Dictari is structured as a pipeline of eight discrete components. Each component
 │  ┌──────────────┐   hotkey event   ┌──────────────────────────────────┐   │
 │  │  Hotkey      │ ──────────────► │  Pill UI (NSPanel, non-activating) │   │
 │  │  Manager     │ ◄─────────────  │  waveform / state / dismiss        │   │
-│  │  (Carbon /   │   stop signal   └──────────────────────────────────┘   │
-│  │  CGEventTap) │                          ▲ amplitude (RMS)              │
+│  │  (Carbon     │   stop signal   └──────────────────────────────────┘   │
+│  │  hotkeys)    │                          ▲ amplitude (RMS)              │
 │  └──────────────┘                          │                              │
 │         │ start                            │                              │
 │         ▼                                  │                              │
@@ -313,7 +313,7 @@ Targets on M2 or later. "Streaming partial decode" means the first hypothesis wo
 
 | Stage | Target (ms) | Notes |
 |---|---|---|
-| Global hotkey → Pill appears | ≤ 20 | CGEventTap callback → `NSPanel.orderFrontRegardless`; NSPanel pre-allocated at launch |
+| Global hotkey → Pill appears | ≤ 20 | Carbon hotkey event → `NSPanel.orderFrontRegardless`; NSPanel pre-allocated at launch |
 | First audio frame captured | ≤ 5 | AVAudioEngine tap fires within one hardware buffer |
 | VAD speech-start detection | ≤ 30 | 3 × 10 ms frames |
 | First streaming partial decode | ≤ 400 | Sliding window: 480 ms chunk → encoder on ANE → first token stream |
@@ -450,7 +450,7 @@ cooperate with Swift cancellation:
 - Blocking Accessibility IPC may use a dedicated serial queue with an explicit
   messaging timeout. A cancelled or superseded request is discarded by its session
   token rather than updating UI or injection state; it never blocks the main actor
-  or the event tap waiting for a wedged target. The queue remains the sole owner of
+  waiting for a wedged target. The queue remains the sole owner of
   its in-flight call and reports completion back through the current token.
 
 ### Engine Warm-Up
@@ -480,7 +480,7 @@ The model is memory-mapped and pageable under pressure. Document an 8 GB minimum
 - **UI:** SwiftUI for views; `NSPanel` (`.nonactivatingPanel`) for the floating pill so it never steals focus
 - **Audio:** `AVFoundation` (`AVAudioEngine`, `AVAudioConverter`)
 - **Transcription:** `argmax-oss-swift` (WhisperKit) primary; `mlx-audio-swift` optional target
-- **Hotkey:** Carbon `RegisterEventHotKey` or `CGEventTap` (requires Accessibility)
+- **Hotkey:** Carbon `RegisterEventHotKey` (no permission; Dictari never observes other keystrokes)
 - **Persistence:** `UserDefaults` for preferences; local store (SwiftData/SQLite/JSON) for history + stats
 - **Networking (model download only):** `URLSession` background transfers
 - **Login item:** `SMAppService`
@@ -490,7 +490,7 @@ The model is memory-mapped and pageable under pressure. Document an 8 GB minimum
 ```
 Dictari/
 ├── App/                  # @main, AppDelegate, Settings window
-├── HotkeyManager/        # Carbon / CGEventTap registration
+├── HotkeyManager/        # Carbon hotkey registration
 ├── AudioCapture/         # AVAudioEngine tap, AVAudioConverter
 ├── AudioPipeline/        # Ring buffer, VAD, RMS publisher (actor)
 ├── TranscriptionEngine/
@@ -673,7 +673,7 @@ Esc            → discard at any point → instant dismiss (Cancelled)
 ⌥Space down → record    ⌥Space up → stop → transcribe → inject → Success
 Esc         → cancel (works mid-hold)
 ```
-Global hotkey registered via `CGEventTap`, filtered to key-down, default ⌥Space, fully rebindable, torn down on quit.
+Global hotkey registered via Carbon `RegisterEventHotKey` (press and release of the registered combination only), default ⌥Space, fully rebindable (a modifier or a function key is required; a bare modifier key cannot be registered), unregistered on quit.
 
 ### Injection
 On success, insert at the insertion point via Accessibility (`kAXSelectedTextRangeAttribute` / `kAXValueAttribute`), requiring Accessibility permission. Fallback: copy to clipboard and show the compact transcript preview; the clipboard glyph communicates the state without a visible explanatory sentence.

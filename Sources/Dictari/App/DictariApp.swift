@@ -46,7 +46,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         coordinator.applyAppearance = { [weak self] in self?.applyAppearance() }
 
         // Under XCTest the app is only loaded to host the test bundle. Starting services
-        // would install a system-wide event tap, open the microphone and download a model —
+        // would register global shortcuts, open the microphone and download a model —
         // side effects a test run must never have.
         guard !Self.isRunningTests else { return }
 

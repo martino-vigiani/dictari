@@ -232,6 +232,11 @@ final class SettingsStore {
         if out.dictationShortcut == .finderSearch {
             out.dictationShortcut = .defaultDictation
         }
+        // A bare modifier key (a tap of ⌥ or Fn) could only be caught by watching the whole
+        // keyboard, which Dictari no longer does. Such a shortcut cannot be registered.
+        if !out.dictationShortcut.isRegistrableGlobalHotkey() {
+            out.dictationShortcut = .defaultDictation
+        }
         if out.didMigrateToParakeetDefault != true {
             if out.activeModelID == "large-v3-turbo" {
                 out.activeModelID = "parakeet-v3"

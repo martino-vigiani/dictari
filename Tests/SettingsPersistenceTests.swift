@@ -253,6 +253,14 @@ final class SettingsPersistenceTests: XCTestCase {
         XCTAssertEqual(migrated.dictationShortcut.displayString, "⌥Space")
     }
 
+    func testMigrationReplacesABareModifierShortcut() {
+        var stored = SettingsData()
+        // Right Option alone: catching a tap of it needed the old keyboard-wide event tap.
+        stored.dictationShortcut = Shortcut(keyCode: 61, modifiers: NSEvent.ModifierFlags.option.rawValue)
+
+        XCTAssertEqual(SettingsStore.migrate(stored).dictationShortcut, .defaultDictation)
+    }
+
     func testMigrationPreservesACustomShortcut() {
         var stored = SettingsData()
         let custom = Shortcut(

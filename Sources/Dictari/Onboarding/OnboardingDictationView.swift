@@ -6,9 +6,9 @@
 // the real microphone, and the recognised text appears inside it rather than in some separate
 // results panel — because that is exactly what will happen every day from here on.
 //
-// A click-to-record button sits alongside the shortcut on purpose: if Accessibility was
-// skipped on step two, the global shortcut cannot fire, and a screen that only says "hold
-// the shortcut alone would be a dead end.
+// A click-to-record button sits alongside the shortcut on purpose: if another app already
+// holds the shortcut's combination it cannot fire, and a screen that only says "hold the
+// shortcut" would then be a dead end.
 
 import SwiftUI
 

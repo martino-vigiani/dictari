@@ -206,15 +206,47 @@ final class LiveTypingTests: XCTestCase {
         )
     }
 
-    func testUserInputMonitorDetectsKeysAndClicks() {
-        let monitor = UserInputMonitor()
+    func testUserInputMonitorSeesOnlyInputAfterTheBaseline() {
+        let clock = FakeInputClock(now: 100, lastKey: 90, lastPointer: 95)
+        let monitor = clock.monitor()
         let baseline = monitor.snapshot
-        XCTAssertEqual(monitor.snapshot, baseline)
-        monitor.notePointerPress()
-        XCTAssertNotEqual(monitor.snapshot, baseline)
-        let afterClick = monitor.snapshot
-        monitor.noteKeyPress()
-        XCTAssertNotEqual(monitor.snapshot, afterClick)
+        XCTAssertFalse(monitor.hasInput(since: baseline), "input before the baseline is not counted")
+
+        clock.set(now: 101, lastKey: 100.5)
+        XCTAssertTrue(monitor.hasInput(since: baseline), "a key press after the baseline counts")
+
+        clock.set(now: 102, lastKey: 90, lastPointer: 101.5)
+        XCTAssertTrue(monitor.hasInput(since: baseline), "a click after the baseline counts")
+    }
+
+    func testUserInputMonitorIgnoresDictarisOwnShortcutAndClicks() {
+        let clock = FakeInputClock(now: 100, lastKey: 90, lastPointer: 90)
+        let monitor = clock.monitor()
+        let baseline = monitor.snapshot
+
+        // The stop shortcut is a hardware key-down, but it is Dictari's.
+        clock.set(now: 101, lastKey: 100.5)
+        monitor.noteShortcut(pressed: true, held: true, at: 100.52)
+        XCTAssertFalse(monitor.hasInput(since: baseline))
+
+        // While it is held, its auto-repeats are not the user typing either.
+        clock.set(now: 103, lastKey: 102.9)
+        XCTAssertFalse(monitor.hasInput(since: baseline))
+
+        // Once released, any later key is.
+        monitor.noteShortcut(pressed: false, held: false, at: 103)
+        clock.set(now: 104, lastKey: 103.8)
+        XCTAssertTrue(monitor.hasInput(since: baseline))
+
+        // A click on the pill is Dictari's own; a click elsewhere is not.
+        let afterKeys = FakeInputClock(now: 200, lastKey: 1, lastPointer: 1)
+        let pointerMonitor = afterKeys.monitor()
+        let start = pointerMonitor.snapshot
+        afterKeys.set(now: 201, lastPointer: 200.5)
+        pointerMonitor.noteOwnPointerPress(at: 200.5)
+        XCTAssertFalse(pointerMonitor.hasInput(since: start))
+        afterKeys.set(now: 202, lastPointer: 201.5)
+        XCTAssertTrue(pointerMonitor.hasInput(since: start))
     }
 
     // MARK: - Key events (built, never posted)
@@ -270,5 +302,37 @@ final class LiveTypingTests: XCTestCase {
         old.realtimeTranscriptionEnabled = true
         let decoded = try JSONDecoder().decode(SettingsData.self, from: JSONEncoder().encode(old))
         XCTAssertFalse(decoded.liveTypingEnabled)
+    }
+}
+
+/// Stands in for the HID idle timer: event times are absolute here and turned into the
+/// "seconds since" the real API returns.
+private final class FakeInputClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var now: TimeInterval
+    private var lastKey: TimeInterval
+    private var lastPointer: TimeInterval
+
+    init(now: TimeInterval, lastKey: TimeInterval, lastPointer: TimeInterval) {
+        self.now = now
+        self.lastKey = lastKey
+        self.lastPointer = lastPointer
+    }
+
+    func set(now: TimeInterval, lastKey: TimeInterval? = nil, lastPointer: TimeInterval? = nil) {
+        lock.withLock {
+            self.now = now
+            if let lastKey { self.lastKey = lastKey }
+            if let lastPointer { self.lastPointer = lastPointer }
+        }
+    }
+
+    func monitor() -> UserInputMonitor {
+        UserInputMonitor(
+            secondsSinceLast: { [self] type in
+                lock.withLock { now - (type == .keyDown ? lastKey : lastPointer) }
+            },
+            now: { [self] in lock.withLock { now } }
+        )
     }
 }

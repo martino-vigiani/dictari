@@ -4809,6 +4809,53 @@
         }
       }
     },
+    "Add Command, Option, Control or Shift, or choose a function key." : {
+      "comment" : "Shortcut error: the shortcut needs a modifier key",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Füge Befehl, Wahl, Control oder Umschalt hinzu oder wähle eine Funktionstaste."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Añade Comando, Opción, Control o Mayúsculas, o elige una tecla de función."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ajoutez Commande, Option, Contrôle ou Maj, ou choisissez une touche de fonction."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aggiungi Comando, Opzione, Controllo o Maiuscole, oppure scegli un tasto funzione."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adicione Command, Option, Control ou Shift, ou escolha uma tecla de função."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Добавьте Command, Option, Control или Shift либо выберите функциональную клавишу."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Додайте Command, Option, Control чи Shift або виберіть функціональну клавішу."
+          }
+        }
+      }
+    },
     "Add a space after each dictation" : {
       "localizations" : {
         "de" : {
@@ -14178,53 +14225,6 @@
         }
       }
     },
-    "Could not create the global hotkey event tap. Grant Accessibility permission to Dictari in System Settings → Privacy & Security → Accessibility." : {
-      "comment" : "Shortcut error; use the macOS names of System Settings panes",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Der globale Kurzbefehl konnte nicht eingerichtet werden. Erlaube Dictari den Zugriff unter Systemeinstellungen → Datenschutz & Sicherheit → Bedienungshilfen."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "No se pudo crear el event tap del atajo global. Concede a Dictari el permiso de Accesibilidad en Ajustes del Sistema → Privacidad y seguridad → Accesibilidad."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Impossible de créer l’interception d’événements du raccourci global. Autorisez Dictari dans Réglages Système → Confidentialité et sécurité → Accessibilité."
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Impossibile creare l’event tap globale per la scorciatoia. Concedi a Dictari il permesso in Impostazioni di Sistema → Privacy e sicurezza → Accessibilità."
-          }
-        },
-        "pt" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Não foi possível criar o monitoramento global de teclas de atalho. Conceda permissão de Acessibilidade ao Dictari em Ajustes do Sistema → Privacidade e Segurança → Acessibilidade."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Не удалось создать глобальный перехватчик сочетаний клавиш. Разрешите Dictari доступ в Системных настройках → Конфиденциальность и безопасность → Универсальный доступ."
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Не вдалося створити перехоплення подій для глобального скорочення. Надайте Dictari дозвіл у Системні параметри → Приватність і безпека → Доступність."
-          }
-        }
-      }
-    },
     "Could not insert; transcript copied" : {
       "comment" : "Saved recording status",
       "localizations" : {
@@ -16556,6 +16556,53 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Диктування недоступне, доки це не завершиться."
+          }
+        }
+      }
+    },
+    "Dictation, Dictate and Fix Mistakes, Conversation Mode and Cancel must use different keyboard shortcuts." : {
+      "comment" : "Shortcut error; the names are the shortcut rows in Settings",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Diktat, „Diktieren und Fehler korrigieren“, Gesprächsmodus und Abbrechen brauchen unterschiedliche Kurzbefehle."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dictado, Dictar y corregir errores, Modo conversación y Cancelar deben usar atajos de teclado diferentes."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dictée, Dicter et corriger les erreurs, Mode conversation et Annuler doivent utiliser des raccourcis clavier différents."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dettatura, Detta e correggi errori, Modalità conversazione e Annulla devono usare scorciatoie da tastiera diverse."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ditado, Ditar e corrigir erros, Modo conversa e Cancelar devem usar atalhos de teclado diferentes."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Для диктовки, диктовки с исправлением ошибок, режима беседы и отмены нужны разные сочетания клавиш."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Диктування, «Диктувати й виправити помилки», режим розмови та скасування мають використовувати різні клавіатурні скорочення."
           }
         }
       }
@@ -23712,6 +23759,53 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Задовгі вхідні дані: %@"
+          }
+        }
+      }
+    },
+    "Insert text into selected fields in other apps." : {
+      "comment" : "Onboarding, permissions step",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Text in ausgewählte Felder anderer Apps einfügen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inserta texto en los campos seleccionados de otras apps."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Insérer du texte dans les champs sélectionnés d’autres apps."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inserire il testo nei campi selezionati delle altre app."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Insira texto em campos selecionados de outros apps."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вставляйте текст в выбранные поля других приложений."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вставляти текст у вибрані поля інших програм."
           }
         }
       }
@@ -41575,6 +41669,53 @@
         }
       }
     },
+    "The system shortcut could not be registered (%d). Choose a different combination." : {
+      "comment" : "Shortcut error; %d is the system error code",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der System-Kurzbefehl konnte nicht registriert werden (%d). Wähle eine andere Kombination."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo registrar el atajo del sistema (%d). Elige otra combinación."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossible d’enregistrer le raccourci système (%d). Choisissez une autre combinaison."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossibile registrare la scorciatoia di sistema (%d). Scegli una combinazione diversa."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não foi possível registrar o atalho do sistema (%d). Escolha outra combinação."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не удалось зарегистрировать системное сочетание клавиш (%d). Выберите другое сочетание."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не вдалося зареєструвати системне скорочення (%d). Виберіть інше поєднання."
+          }
+        }
+      }
+    },
     "The tokenizer class is not specified in the configuration." : {
       "comment" : "Error when tokenizer_class is missing in config",
       "localizations" : {
@@ -45760,53 +45901,6 @@
         }
       }
     },
-    "Use shortcuts and insert text into selected fields in other apps." : {
-      "comment" : "Onboarding, permissions step",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Kurzbefehle nutzen und Text in ausgewählte Felder anderer Apps einfügen."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Usa atajos e inserta texto en los campos seleccionados de otras apps."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Utiliser des raccourcis et insérer du texte dans les champs sélectionnés d’autres apps."
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Usare le scorciatoie e inserire il testo nei campi selezionati delle altre app."
-          }
-        },
-        "pt" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Use atalhos e insira texto em campos selecionados de outros apps."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Используйте сочетания клавиш и вставляйте текст в выбранные поля других приложений."
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Використовувати скорочення й вставляти текст у вибрані поля інших програм."
-          }
-        }
-      }
-    },
     "Use this model" : {
       "comment" : "Onboarding, model step",
       "localizations" : {
@@ -47441,49 +47535,49 @@
         }
       }
     },
-    "Without it the keyboard shortcut does nothing and dictated text cannot be inserted into other apps." : {
+    "Without it dictated text cannot be inserted into other apps." : {
       "comment" : "Why Accessibility permission is needed",
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ohne sie bewirkt der Kurzbefehl nichts, und diktierter Text kann nicht in andere Apps eingefügt werden."
+            "value" : "Ohne sie kann diktierter Text nicht in andere Apps eingefügt werden."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Sin él, el atajo de teclado no hace nada y el texto dictado no se puede insertar en otras apps."
+            "value" : "Sin él, el texto dictado no se puede insertar en otras apps."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Sans elle, le raccourci clavier ne fait rien et le texte dicté ne peut pas être inséré dans d’autres apps."
+            "value" : "Sans elle, le texte dicté ne peut pas être inséré dans d’autres apps."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Senza, la scorciatoia da tastiera non fa nulla e il testo dettato non può essere inserito nelle altre app."
+            "value" : "Senza, il testo dettato non può essere inserito nelle altre app."
           }
         },
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Sem ela, o atalho de teclado não faz nada e o texto ditado não pode ser inserido em outros apps."
+            "value" : "Sem ela, o texto ditado não pode ser inserido em outros apps."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Без него сочетание клавиш не работает, а продиктованный текст нельзя вставить в другие приложения."
+            "value" : "Без него продиктованный текст нельзя вставить в другие приложения."
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Без нього клавіатурне скорочення не працює, а продиктований текст не можна вставити в інші програми."
+            "value" : "Без нього продиктований текст не можна вставити в інші програми."
           }
         }
       }
@@ -48185,49 +48279,49 @@
         }
       }
     },
-    "You can allow Accessibility later. Until then, the shortcut won't work and Dictari will copy text instead." : {
+    "You can allow Accessibility later. Until then, Dictari will copy text instead of inserting it." : {
       "comment" : "Onboarding, permissions step",
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Du kannst Bedienungshilfen später erlauben. Bis dahin funktioniert der Kurzbefehl nicht, und Dictari kopiert den Text stattdessen."
+            "value" : "Du kannst Bedienungshilfen später erlauben. Bis dahin kopiert Dictari den Text, statt ihn einzufügen."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Puedes permitir Accesibilidad más tarde. Hasta entonces, el atajo no funcionará y Dictari copiará el texto."
+            "value" : "Puedes permitir Accesibilidad más tarde. Hasta entonces, Dictari copiará el texto en lugar de insertarlo."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Vous pourrez autoriser l’Accessibilité plus tard. En attendant, le raccourci ne fonctionnera pas et Dictari copiera le texte à la place."
+            "value" : "Vous pourrez autoriser l’Accessibilité plus tard. En attendant, Dictari copiera le texte au lieu de l’insérer."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Puoi consentire Accessibilità più tardi. Fino ad allora la scorciatoia non funzionerà e Dictari copierà il testo."
+            "value" : "Puoi consentire Accessibilità più tardi. Fino ad allora Dictari copierà il testo invece di inserirlo."
           }
         },
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Você pode permitir a Acessibilidade depois. Até lá, o atalho não funcionará e o Dictari copiará o texto."
+            "value" : "Você pode permitir a Acessibilidade depois. Até lá, o Dictari copiará o texto em vez de inseri-lo."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Универсальный доступ можно разрешить позже. До тех пор сочетание клавиш не будет работать, а Dictari будет копировать текст."
+            "value" : "Универсальный доступ можно разрешить позже. До тех пор Dictari будет копировать текст, а не вставлять его."
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ви можете дозволити доступ до функцій «Доступність» пізніше. До того скорочення не працюватиме, а Dictari копіюватиме текст."
+            "value" : "Ви можете дозволити доступ до функцій «Доступність» пізніше. До того Dictari копіюватиме текст, а не вставлятиме його."
           }
         }
       }

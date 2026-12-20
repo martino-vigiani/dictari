@@ -24,18 +24,15 @@ enum ConversationPolicy {
         case systemOwned
     }
 
-    /// "Needs a modifier or a function key" is exactly what makes a swallowed global keyDown
-    /// safe.
-    /// Modifier-only conversation shortcuts are out of scope (their tap/hold gesture machinery
-    /// belongs to the dictation shortcut alone).
+    /// "Needs a modifier or a function key" is exactly what makes a registered global hotkey
+    /// safe: it is taken from every other app. A bare modifier key cannot be registered.
     static func validate(
         _ shortcut: Shortcut,
         dictation: Shortcut,
         cancel: Shortcut
     ) -> ShortcutProblem? {
         if shortcut == .finderSearch { return .systemOwned }
-        if modifierKeyCodes.contains(shortcut.keyCode) { return .unsafe }
-        guard shortcut.isSafeGlobalHotkey() else { return .unsafe }
+        guard shortcut.isRegistrableGlobalHotkey() else { return .unsafe }
         if shortcut == dictation || shortcut == cancel || shortcut == .revisionDictation {
             return .duplicate
         }
@@ -55,10 +52,6 @@ enum ConversationPolicy {
         }
         return stored
     }
-
-    /// Virtual key codes of the modifier keys themselves (shift/control/option/command, both
-    /// sides, and caps lock). Mirrors `HotkeyManager.modifierKeyCodes`.
-    static let modifierKeyCodes: Set<UInt16> = [54, 55, 56, 57, 58, 59, 60, 61, 62]
 
     // MARK: Activation
 

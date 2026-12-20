@@ -73,7 +73,7 @@ final class ChunkedStreamingSession: TranscriptionStream, @unchecked Sendable {
         var cadenceDivisor: Double = 16
         /// Hard ceiling on the fraction of wall time spent inside hypothesis inference. At
         /// 0.5 the decoder is idle at least half the time whatever the machine, so the audio
-        /// pump, the event tap and the final decode never compete with a back-to-back loop.
+        /// pump, the UI and the final decode never compete with a back-to-back loop.
         var maximumDutyCycle: Double = 0.5
         /// Beyond this much audio, stop emitting hypotheses entirely and just keep recording.
         /// A minute-long dictation must not heat the machine for a preview; the authoritative

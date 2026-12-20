@@ -9,9 +9,9 @@ import Carbon.HIToolbox
 /// decides when a session exists at all. This type only answers the environment questions the
 /// policy needs and turns an approved edit into key events.
 ///
-/// Every event carries `SyntheticInputMarker.liveTyping` in `eventSourceUserData`, so the
-/// global hotkey tap neither routes it as a shortcut nor counts it as the user typing (which
-/// would abort the session on its own keystrokes).
+/// Every event carries `SyntheticInputMarker.liveTyping` in `eventSourceUserData`. Posted to the
+/// session, the events never reach the HID system, so `UserInputMonitor` does not count them
+/// as the user typing (which would abort the session on its own keystrokes).
 @MainActor
 final class LiveTyper {
 
