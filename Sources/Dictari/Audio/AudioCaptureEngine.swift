@@ -72,6 +72,20 @@ final class AudioCaptureEngine {
     private var automaticRebuildsSinceStart = 0
     private static let maximumAutomaticRebuilds = 3
 
+    // MARK: Idle microphone state (main actor)
+
+    /// Last seen default input and connected Bluetooth microphones. Compared on every hardware
+    /// notification, because our own engine creates private aggregate devices that also fire it.
+    private var inputHardware = InputHardware()
+    private var hardwareListener: AudioObjectPropertyListenerBlock?
+    private static let hardwareSelectors = [
+        kAudioHardwarePropertyDevices, kAudioHardwarePropertyDefaultInputDevice,
+    ]
+    /// Headphones join the device list up to a second before macOS makes them the default input
+    /// (0.9 s measured with AirPods Pro). Preparing in between would bind to the old microphone
+    /// and then follow the switch, so wait it out.
+    private static let hardwareSettleDelay: Duration = .seconds(2)
+
     // MARK: Dead-input fallback state (main actor)
 
     /// The built-in microphone this session moved to after its Bluetooth input delivered
@@ -106,10 +120,19 @@ final class AudioCaptureEngine {
 
     init() {
         observeConfigurationChanges(of: engine)
+        inputHardware = Self.currentInputHardware()
+        observeInputHardware()
     }
 
     isolated deinit {
         idleRebuildTask?.cancel()
+        if let hardwareListener {
+            for selector in Self.hardwareSelectors {
+                var address = Self.globalAddress(selector)
+                AudioObjectRemovePropertyListenerBlock(
+                    AudioObjectID(kAudioObjectSystemObject), &address, .main, hardwareListener)
+            }
+        }
         if let configurationObserver {
             NotificationCenter.default.removeObserver(configurationObserver)
         }
@@ -166,8 +189,16 @@ final class AudioCaptureEngine {
     /// syllables, not in waiting. `prepare()` allocates the render resources up front while
     /// leaving the device closed, so the microphone indicator stays off until dictation
     /// actually starts. Safe to call repeatedly.
+    ///
+    /// Not with a Bluetooth microphone: there the mere existence of the input node moves the
+    /// headphones to their call profile, so this lets go of the input instead (see
+    /// `IdleInputDecision`) and the next `start()` pays the cold cost.
     func prearm() {
         guard !isRunning else { return }
+        guard idleInputDecision() == .prepare else {
+            releaseIdleInput()
+            return
+        }
         if graphIsStale { rebuildEngine() }
         applyInputDevice(uid: inputDeviceUID)
         _ = engine.inputNode          // instantiating the node is part of the cost
@@ -182,6 +213,8 @@ final class AudioCaptureEngine {
     ///   the user's own setting is never overwritten and needs no restoring afterwards.
     func start(autoStopAfterSilence: Double? = nil) throws {
         guard !isRunning else { return }
+        // A failed start must not leave the graph holding a Bluetooth microphone.
+        defer { if !isRunning, idleInputDecision() == .stayClosed { releaseIdleInput() } }
         sessionVADEnabled = autoStopAfterSilence != nil || vadEnabled
         sessionSilenceSeconds = autoStopAfterSilence.map { max(0.2, $0) } ?? silenceSeconds
         routeChangeFinishRequested = false
@@ -444,6 +477,10 @@ final class AudioCaptureEngine {
     /// the next dictation starts as cheaply as one after launch.
     private func scheduleIdleRebuild() {
         idleRebuildTask?.cancel()
+        guard idleInputDecision() == .prepare else {
+            releaseIdleInput()
+            return
+        }
         guard automaticRebuildsSinceStart < Self.maximumAutomaticRebuilds else { return }
         idleRebuildTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(400))
@@ -465,6 +502,74 @@ final class AudioCaptureEngine {
         converter = nil
         graphIsStale = false
         observeConfigurationChanges(of: fresh)
+    }
+
+    // MARK: - Idle microphone
+
+    private struct InputHardware: Equatable {
+        var defaultInput: AudioDeviceID?
+        var bluetoothInputs: Set<AudioDeviceID> = []
+    }
+
+    private static func currentInputHardware() -> InputHardware {
+        InputHardware(
+            defaultInput: defaultInputDeviceID(),
+            bluetoothInputs: Set(allDeviceIDs().filter { isBluetooth($0) && hasInputStreams($0) })
+        )
+    }
+
+    private static func globalAddress(_ selector: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {
+        AudioObjectPropertyAddress(
+            mSelector: selector,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+    }
+
+    /// `AVAudioEngineConfigurationChange` arrives too late for this: a prepared engine follows
+    /// the default input by itself, so by then the headphones are already in their call profile.
+    private func observeInputHardware() {
+        // Delivered on the main queue, like the configuration observer above.
+        let listener: AudioObjectPropertyListenerBlock = { @Sendable [weak self] _, _ in
+            MainActor.assumeIsolated { self?.handleInputHardwareChange() }
+        }
+        hardwareListener = listener
+        for selector in Self.hardwareSelectors {
+            var address = Self.globalAddress(selector)
+            AudioObjectAddPropertyListenerBlock(
+                AudioObjectID(kAudioObjectSystemObject), &address, .main, listener)
+        }
+    }
+
+    private func handleInputHardwareChange() {
+        let current = Self.currentInputHardware()
+        guard current != inputHardware else { return }
+        inputHardware = current
+        // A running session is left alone; the coordinator re-arms when it ends.
+        guard !isRunning else { return }
+        releaseIdleInput()
+        idleRebuildTask = Task { [weak self] in
+            try? await Task.sleep(for: Self.hardwareSettleDelay)
+            guard let self, !Task.isCancelled else { return }
+            self.idleRebuildTask = nil
+            self.prearm()
+        }
+    }
+
+    private func idleInputDecision() -> IdleInputDecision {
+        IdleInputDecision.decide(
+            defaultInputIsBluetooth: Self.defaultInputDeviceID().map(Self.isBluetooth) ?? false,
+            chosenInputIsBluetooth: inputDeviceUID.flatMap(Self.audioDeviceID(forUID:)).map(Self.isBluetooth) ?? false
+        )
+    }
+
+    /// Drops the graph, and with it the input device. The replacement engine holds nothing until
+    /// its input node is first read.
+    private func releaseIdleInput() {
+        guard !isRunning else { return }
+        idleRebuildTask?.cancel()
+        idleRebuildTask = nil
+        rebuildEngine()
     }
 
     // MARK: - Dead-input fallback

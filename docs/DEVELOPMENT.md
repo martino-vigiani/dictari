@@ -126,7 +126,9 @@ Components:
 - `Audio/AudioCaptureEngine` — `AVAudioEngine` → 16 kHz mono Float32, level stream, VAD auto-stop.
   Class is `@MainActor`, but the tap closure runs on a realtime thread: all realtime state lives in
   one `@unchecked Sendable` `RealtimeState` guarded by `os_unfair_lock`, with tiny critical sections
-  and no allocation. `prearm()` pays graph setup cost ahead of the user pressing the key.
+  and no allocation. `prearm()` pays graph setup cost ahead of the user pressing the key,
+  except with a Bluetooth microphone: an idle input node alone puts the headphones in call quality,
+  so nothing holds the input between dictations.
 - `Core/TranscriptionEngine` — the backend protocol (`warmUp` / `transcribe` / `currentModelName`).
   Two implementations, chosen per `ModelDescriptor.backend` by `AppCoordinator.makeEngine`:
   `WhisperKitEngine` (CoreML/ANE) and `ParakeetEngine` (FluidAudio, the default model). Switching models

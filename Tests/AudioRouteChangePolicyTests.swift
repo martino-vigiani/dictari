@@ -162,3 +162,13 @@ final class RealtimeInputProbeTests: XCTestCase {
         XCTAssertEqual(state.inputProbe().samples, 160)
     }
 }
+
+/// Dictari must not hold a Bluetooth microphone between dictations (see `IdleInputDecision`).
+final class IdleInputDecisionTests: XCTestCase {
+    func testPreparesOnlyWhenNoBluetoothMicrophoneIsInvolved() {
+        XCTAssertEqual(IdleInputDecision.decide(defaultInputIsBluetooth: false, chosenInputIsBluetooth: false), .prepare)
+        XCTAssertEqual(IdleInputDecision.decide(defaultInputIsBluetooth: true, chosenInputIsBluetooth: false), .stayClosed)
+        XCTAssertEqual(IdleInputDecision.decide(defaultInputIsBluetooth: false, chosenInputIsBluetooth: true), .stayClosed)
+        XCTAssertEqual(IdleInputDecision.decide(defaultInputIsBluetooth: true, chosenInputIsBluetooth: true), .stayClosed)
+    }
+}
