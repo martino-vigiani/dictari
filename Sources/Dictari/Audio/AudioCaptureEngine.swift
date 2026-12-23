@@ -94,9 +94,11 @@ final class AudioCaptureEngine {
     private var sessionFallbackDeviceID: AudioDeviceID?
     /// Checks, shortly after `start()`, whether the input is actually delivering audio.
     private var silentInputProbeTask: Task<Void, Never>?
-    /// Long enough for a live microphone's first buffers (~20 ms each) to arrive, short enough
-    /// that a dead one costs the user only the first syllable.
-    private static let silentInputProbeDelay: Duration = .milliseconds(350)
+    /// How often to look, and when to give up. The input is opened cold (see `prearm()`), and
+    /// AirPods Pro deliver exact zeros until their call link is up: 0.6 s after `start()` was
+    /// measured on the first dictation, so a verdict at 0.35 s discarded working microphones.
+    private static let silentInputProbeInterval: Duration = .milliseconds(100)
+    private static let silentInputDeadline: Duration = .seconds(2)
     private static let log = Logger(subsystem: "com.subralabs.Dictari", category: "audio")
 
     /// Target output format: 16 kHz mono Float32, non-interleaved.
@@ -458,6 +460,10 @@ final class AudioCaptureEngine {
     /// already captured (the accumulator is untouched until `stop()`), and reuses the exact
     /// path VAD auto-stop already exercises, so the coordinator transcribes what was said.
     private func handleConfigurationChange() {
+        // Starting on a Bluetooth input, or moving off one, posts changes that are delivered only
+        // once `start()` returns. The engine stops itself for a real change, so one that is still
+        // running already has the new configuration and the session must not end.
+        if isRunning, engine.isRunning { return }
         graphIsStale = true
         switch AudioRouteChangeAction.decide(
             isRecording: isRunning,
@@ -574,15 +580,23 @@ final class AudioCaptureEngine {
 
     // MARK: - Dead-input fallback
 
-    /// Looks at the session's first moments once. See `SilentInputDecision` for why a Bluetooth
-    /// input can accept the capture and then deliver nothing, with no error to react to.
+    /// Watches the session's first moments until audio arrives or the deadline passes. See
+    /// `SilentInputDecision` for why a Bluetooth input can accept the capture and then deliver
+    /// nothing, with no error to react to.
     private func scheduleSilentInputProbe() {
         silentInputProbeTask?.cancel()
         silentInputProbeTask = Task { [weak self] in
-            try? await Task.sleep(for: Self.silentInputProbeDelay)
-            guard let self, !Task.isCancelled, self.isRunning, !self.routeChangeFinishRequested else { return }
-            self.silentInputProbeTask = nil
-            self.checkForDeadInput()
+            let deadline = ContinuousClock.now + Self.silentInputDeadline
+            while true {
+                try? await Task.sleep(for: Self.silentInputProbeInterval)
+                guard let self, !Task.isCancelled, self.isRunning, !self.routeChangeFinishRequested else { return }
+                if self.realtime.inputProbe().peak > 0 { break }
+                if ContinuousClock.now >= deadline {
+                    self.checkForDeadInput()
+                    break
+                }
+            }
+            self?.silentInputProbeTask = nil
         }
     }
 
