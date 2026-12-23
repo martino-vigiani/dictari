@@ -9,8 +9,14 @@ short version.
 Dictari is a local-first macOS menu-bar dictation app (macOS 26+, Apple Silicon, Swift 6 with
 `SWIFT_STRICT_CONCURRENCY: complete`). Hotkey → microphone capture → on-device transcription →
 text injected into the frontmost app. No network except model downloads and update checks.
-[`REQUIREMENTS.md`](../REQUIREMENTS.md) is the full product spec (vision, latency budget, UI anatomy) — read the relevant
-section before changing behaviour that it specifies.
+
+- [`PRODUCT.md`](PRODUCT.md): what Dictari is for, what it leaves out, how to choose between options.
+- [`THREAT_MODEL.md`](THREAT_MODEL.md): trust boundaries and accepted trade-offs. Read it before
+  touching the MCP server, downloads, updates or text delivery.
+- [`DESIGN.md`](../DESIGN.md): colour, type, the pill, motion. Read it before touching UI.
+- [`REQUIREMENTS.md`](../REQUIREMENTS.md): the original spec, with the latency budget. Later sections
+  replace earlier ones, and its Text Injection section describes a design that was dropped. Where it
+  disagrees with this guide, this guide wins.
 
 ## Build & run
 
@@ -18,8 +24,10 @@ The Xcode project is **generated** — `Dictari.xcodeproj/` is gitignored. `proj
 the source of truth; after adding/removing/moving any source file, run `xcodegen generate`.
 
 ```bash
-./scripts/build-run.sh        # xcodegen + xcodebuild + stable re-sign + relaunch
+./scripts/build-run.sh        # xcodegen + xcodebuild + stable re-sign + install + relaunch
 ```
+
+It quits the running Dictari and replaces `/Applications/Dictari.app`.
 
 Use that script rather than a raw `xcodebuild` when you need the running app. It signs with the
 identity in `DICTARI_SIGN_IDENTITY` if that is set (environment, or `Local.xcconfig` copied from
@@ -59,7 +67,8 @@ list. UI, `AppCoordinator` and menu-bar code are deliberately excluded.
 
 Tests use real audio, not mocks — `Tests/AudioFixture.swift` synthesizes speech with `/usr/bin/say`
 (English/German/Italian voices) and decodes to 16 kHz mono Float32. Transcription tests download and
-run the real model, so they are slow. Microphone capture tests skip in the harness (no TCC grant).
+run the real model, so they are slow. Microphone capture tests skip without a TCC grant; with one,
+`AudioCaptureTests` speaks through the speakers.
 
 For the end-to-end chain the harness can't cover (mic → tap → resampler → model → transcript), run
 the in-app self test, which replaces normal startup and exits with a status code. **It posts real
