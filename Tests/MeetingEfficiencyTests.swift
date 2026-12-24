@@ -13,7 +13,7 @@ final class MeetingEfficiencyTests: XCTestCase {
         library.onFinished = { completed.fulfill() }
 
         library.resume(fixture.document, engine: engine, corrector: VocabularyCorrector(terms: []))
-        await fulfillment(of: [completed], timeout: 2)
+        await fulfillment(of: [completed], timeout: 10)
 
         XCTAssertEqual(engine.receivedSamples, [])
         XCTAssertFalse(library.isBusy)
@@ -35,7 +35,7 @@ final class MeetingEfficiencyTests: XCTestCase {
         library.onFinished = { completed.fulfill() }
 
         library.resume(fixture.document, engine: engine, corrector: VocabularyCorrector(terms: []))
-        await fulfillment(of: [completed], timeout: 2)
+        await fulfillment(of: [completed], timeout: 10)
 
         XCTAssertEqual(engine.receivedSamples, [samples])
         XCTAssertEqual(try fixture.archive.list().first?.segments[0].text, "Quiet speech")

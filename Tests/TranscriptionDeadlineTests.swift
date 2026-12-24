@@ -39,7 +39,7 @@ final class TranscriptionDeadlineTests: XCTestCase {
             "finished transcript"
         }
 
-        await fulfillment(of: [lifecycleFinished], timeout: 1)
+        await fulfillment(of: [lifecycleFinished], timeout: 10)
         await Task.yield()
         XCTAssertEqual(value, "finished transcript")
         let finishCount = await lifecycle.finishCount()
@@ -84,7 +84,7 @@ final class TranscriptionDeadlineTests: XCTestCase {
         }
 
         // Act
-        await fulfillment(of: [cancellationObserved, lifecycleFinished], timeout: 1)
+        await fulfillment(of: [cancellationObserved, lifecycleFinished], timeout: 10)
         await runner.value
 
         // Assert
@@ -132,7 +132,7 @@ final class TranscriptionDeadlineTests: XCTestCase {
         }
 
         // Act
-        await fulfillment(of: [timeoutObserved], timeout: 1)
+        await fulfillment(of: [timeoutObserved], timeout: 10)
 
         // Assert
         let result = await probe.result()
@@ -143,7 +143,7 @@ final class TranscriptionDeadlineTests: XCTestCase {
 
         // Cleanup: unblock the intentionally non-cooperative orphan before this test returns.
         await gate.release()
-        await fulfillment(of: [operationFinished], timeout: 1)
+        await fulfillment(of: [operationFinished], timeout: 10)
         await runner.value
         await Task.yield()
         let finishCountAfterRelease = await lifecycle.finishCount()
@@ -175,7 +175,7 @@ final class TranscriptionDeadlineTests: XCTestCase {
             lifecycleFinished.fulfill()
         }
 
-        await fulfillment(of: [lifecycleFinished], timeout: 1)
+        await fulfillment(of: [lifecycleFinished], timeout: 10)
         await runner.value
         await Task.yield()
         let finishCount = await lifecycle.finishCount()

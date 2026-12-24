@@ -281,16 +281,4 @@ final class PhoneticVocabularyScanTests: XCTestCase {
             XCTFail("Cancelled scan completed")
         } catch { XCTAssertTrue(error is CancellationError) }
     }
-
-    /// Informational timing of a realistic full scan (500 entries, eight terms).
-    func testFullScanTiming() throws {
-        let texts = Self.mishearings.map(\.text) + Self.correct + Self.negatives
-        let history = (0..<VocabularySuggestions.historyLimit).map {
-            entry(Array(repeating: texts[$0 % texts.count], count: 4).joined(separator: " "), Double($0))
-        }
-        let start = Date()
-        _ = try VocabularySuggestions.scan(terms: Self.terms, in: history, knownTerms: Self.terms)
-        print(String(format: "[phonetic-scan] full scan of %d entries × %d terms: %.0f ms",
-                     history.count, Self.terms.count, Date().timeIntervalSince(start) * 1000))
-    }
 }

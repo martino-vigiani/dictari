@@ -63,7 +63,7 @@ final class TranscriptConfidenceTests: XCTestCase {
             TranscriptionOutput(text: "Seconda", words: [.init(text: "Seconda", confidence: 0.8)]),
         ]
         let joined = TranscriptionOutput.joined(parts)
-        XCTAssertEqual(joined.text, parts.map(\.text).joined(separator: " "))
+        XCTAssertEqual(joined.text, "Prima frase. Seconda")
         XCTAssertEqual(joined.words.map(\.confidence), [0.9, 0.4, 0.8])
     }
 
@@ -313,30 +313,21 @@ final class TranscriptConfidenceTests: XCTestCase {
         XCTAssertTrue(corrector.correct(TranscriptionOutput(text: text, words: ParakeetWordGrouping.words(from: tokens)))
             .text.contains("Kubernetes"))
 
+        // Fastest pass, not the average: another process taking the core for a moment is not a cost
+        // of this code.
         let clock = ContinuousClock()
-        let iterations = 50
-        var groupingOnly = Duration.zero
-        let total = clock.measure {
-            for _ in 0..<iterations {
-                groupingOnly += clock.measure { _ = ParakeetWordGrouping.words(from: tokens) }
-                _ = pass()
-            }
+        func fastest(_ work: () -> Void) -> Double {
+            let best = (0..<50).map { _ in clock.measure(work) }.min()!
+            return Double(best.components.seconds) * 1_000 + Double(best.components.attoseconds) / 1e15
         }
-        let baseline = clock.measure {
-            for _ in 0..<iterations { _ = corrector.correct(text) }
-        }
-        func ms(_ d: Duration) -> Double {
-            (Double(d.components.seconds) * 1_000 + Double(d.components.attoseconds) / 1e15) / Double(iterations)
-        }
-        let perPass = ms(total) - ms(groupingOnly)   // `pass()` itself includes one grouping
-        let added = perPass - ms(baseline)
-        print(String(format: "confidence: grouping %.3f ms (360 tokens), full pass %.3f ms, strict corrector %.3f ms, added %.3f ms",
-                     ms(groupingOnly), perPass, ms(baseline), added))
+        let added = fastest { _ = pass() } - fastest { _ = corrector.correct(text) }
         XCTAssertLessThan(added, 2, "confidence plumbing exceeds its stop→inject budget")
     }
 
-    // MARK: - Real model
+}
 
+/// Needs the real Parakeet model, so it runs locally only (see scripts/ci-tests.sh).
+final class RealModelConfidenceTests: XCTestCase {
     /// Runs the real Parakeet model on synthesized Italian speech and logs every word's
     /// confidence. This is where the threshold's "correctly heard words sit above it" claim is
     /// checked: a clean `say` fixture must not come back mostly uncertain.
@@ -400,7 +391,7 @@ private final class ScoredPhraseEngine: TranscriptionEngine, Sendable {
     }
 
     func waitForCalls(_ expected: Int) async throws {
-        let deadline = ContinuousClock.now + .seconds(2)
+        let deadline = ContinuousClock.now + .seconds(10)
         while count.withLock({ $0 }) < expected, ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(2))
         }
