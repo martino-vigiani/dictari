@@ -5,6 +5,11 @@ on:
     branches: [main]
   pull_request:
 
+# A new push to a pull request makes the run for the previous one pointless.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   build:
     # Dictari needs the macOS 26 SDK (Xcode 26). This only works on a runner that
@@ -27,13 +32,32 @@ jobs:
       - name: Generate the Xcode project
         run: xcodegen generate
 
-      - name: Build
-        run: |
-          xcodebuild -project Dictari.xcodeproj -scheme Dictari \
-            -configuration Debug -destination 'platform=macOS,arch=arm64' \
-            build CODE_SIGNING_ALLOWED=NO
+      # Both caches hold only what the pinned dependencies and the Xcode version determine, so the
+      # key never changes between ordinary commits and an entry is written once. The compilation
+      # cache is content-addressed: a stale entry is a miss, never a wrong object file.
+      - name: Identify Xcode
+        id: xcode
+        run: echo "build=$(xcodebuild -version | awk '/Build version/{print $3}')" >> "$GITHUB_OUTPUT"
 
-      # The deterministic suite only: no speech models, no microphone, no synthetic input.
+      - name: Cache Swift packages
+        uses: actions/cache@v6
+        with:
+          path: build/SourcePackages
+          key: packages-${{ steps.xcode.outputs.build }}-${{ hashFiles('Dependencies/Package.resolved') }}
+
+      - name: Cache compiled packages
+        uses: actions/cache@v6
+        with:
+          path: build/CompilationCache
+          key: compiled-${{ steps.xcode.outputs.build }}-${{ hashFiles('Dependencies/Package.resolved') }}
+
+      # One xcodebuild call compiles the app and the tests together and then runs the
+      # deterministic suite only: no speech models, no microphone, no synthetic input.
       # Transcription, streaming and benchmark tests need real models and run locally.
-      - name: Test
-        run: ./scripts/ci-tests.sh
+      - name: Build the app and test
+        run: |
+          ./scripts/ci-tests.sh \
+            -derivedDataPath build/DerivedData \
+            -clonedSourcePackagesDirPath build/SourcePackages \
+            COMPILATION_CACHE_ENABLE_CACHING=YES \
+            COMPILATION_CACHE_CAS_PATH="$PWD/build/CompilationCache"
