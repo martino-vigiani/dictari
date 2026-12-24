@@ -26,7 +26,7 @@ final class MeetingEfficiencyTests: XCTestCase {
     func testQuietNonzeroAudioStillReachesTranscriptionEngineUnchanged() async throws {
         // Regression boundary: silence optimization must not become an amplitude/VAD cutoff.
         let quietSample = Float.leastNormalMagnitude
-        let samples: [Float] = [0, quietSample, -quietSample, 0]
+        let samples = [Float](repeating: quietSample, count: BackgroundTranscriptionSession.minimumDecodeSamples)
         let fixture = try EfficiencyArchiveFixture(samples: samples)
         defer { fixture.remove() }
         let engine = EfficiencyTestEngine()
