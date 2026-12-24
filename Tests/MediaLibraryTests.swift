@@ -111,3 +111,50 @@ extension MediaLibraryTests {
         XCTAssertNil(try archive.list()[0].segments[0].text)
     }
 }
+
+extension MediaLibraryTests {
+    // Regression: a file whose last chunk is shorter than Parakeet's 300 ms minimum, or a
+    // meeting stopped just after a chunk closed, ended "Interrupted", and Resume hit the same
+    // segment again, so the rest of the audio was never transcribed.
+    func testSegmentShorterThanTheEngineMinimumDoesNotInterruptTheDocument() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let archive = MediaArchive(root: root)
+        var document = MediaDocument(title: "Short segment", language: "en")
+        try archive.save(document)
+        for (offset, count) in [(0.0, 160), (1.0, 16_000)] {
+            let segment = MediaSegment(start: offset, duration: Double(count) / 16_000, source: "File")
+            try archive.write([Float](repeating: 0.1, count: count), segment: segment, documentID: document.id)
+            document.segments.append(segment)
+        }
+        try archive.save(document)
+        let library = MediaLibrary(archive: archive)
+        let engine = MinimumLengthTestEngine()
+
+        library.resume(document, engine: engine, corrector: VocabularyCorrector(terms: []))
+        for _ in 0..<500 where library.isBusy { try await Task.sleep(for: .milliseconds(10)) }
+
+        let saved = try archive.list()[0]
+        XCTAssertEqual(saved.status, "Completed")
+        XCTAssertEqual(saved.segments.compactMap(\.text), ["Heard", "Heard"])
+        // The real audio reaches the engine, followed only by silence.
+        XCTAssertEqual(engine.received.first?.prefix(160), ArraySlice([Float](repeating: 0.1, count: 160)))
+        XCTAssertEqual(engine.received.first?.dropFirst(160).contains { $0 != 0 }, false)
+        XCTAssertEqual(engine.received.last?.count, 16_000)
+        XCTAssertEqual(try archive.samples(document.segments[0], documentID: document.id).count, 160)
+    }
+}
+
+/// Refuses short audio the way FluidAudio's `AsrManager` does.
+@MainActor
+private final class MinimumLengthTestEngine: TranscriptionEngine {
+    struct TooShort: Error {}
+    var received: [[Float]] = []
+    func warmUp(progress: @escaping @Sendable (Double) -> Void) async throws { }
+    func currentModelName() async -> String { "Minimum length test" }
+    func transcribe(samples: [Float], language: String) async throws -> String {
+        guard samples.count >= 4_800 else { throw TooShort() }
+        received.append(samples)
+        return "Heard"
+    }
+}
