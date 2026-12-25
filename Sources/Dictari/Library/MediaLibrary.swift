@@ -222,7 +222,13 @@ final class MediaLibrary {
                 let segment = documents[index].segments[next]
                 let document = documents[index]
                 let archive = archive
-                let samples = try await Task.detached { try archive.samples(segment, documentID: document.id) }.value
+                let samples: [Float]
+                do {
+                    samples = try await Task.detached { try archive.samples(segment, documentID: document.id) }.value
+                } catch {
+                    await waitForRecordingToEnd(after: error)
+                    throw error
+                }
                 if MediaAudioActivity.isDigitalSilence(samples) {
                     documents[index].segments[next].text = ""
                     try await persist()
@@ -275,14 +281,17 @@ final class MediaLibrary {
         }
     }
     private func fail(_ error: Error) async {
-        message = error is CancellationError
-            ? String(localized: "Stopped. You can resume the saved audio.", comment: "Files & Meetings: processing was cancelled")
-            : error.localizedDescription
+        // A failed capture has already said so, and it matters more: the recording ended early.
+        if !captureFailed {
+            message = error is CancellationError
+                ? String(localized: "Stopped. You can resume the saved audio.", comment: "Files & Meetings: processing was cancelled")
+                : error.localizedDescription
+        }
         guard let index = activeIndex else { return }
         let archive = archive
         let snapshot = documents[index]
         if let recovered = try? await Task.detached(operation: { try archive.recoverSegments(snapshot) }).value { replace(recovered) }
-        if let index = activeIndex { documents[index].status = "Interrupted — audio retained" }
+        if let index = activeIndex { documents[index].status = captureFailed ? "Interrupted — capture error" : "Interrupted — audio retained" }
         do { try await persist() } catch {
             message = String(localized: "Could not save the transcript: \(error.localizedDescription). Audio chunks remain in the archive folder.")
         }
