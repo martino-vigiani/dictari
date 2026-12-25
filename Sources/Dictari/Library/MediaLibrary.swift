@@ -21,14 +21,20 @@ final class MediaLibrary {
     private(set) var waitingForEngine = false
     @ObservationIgnored private var pendingOperations = Set<UUID>()
     @ObservationIgnored private let inferenceTimeout: Duration
+    @ObservationIgnored private let saveInterval: Duration
+    @ObservationIgnored private var lastSave: ContinuousClock.Instant?
+    @ObservationIgnored private var deferredSave: Task<Void, Never>?
+    @ObservationIgnored private var saving: Task<Void, any Error>?
     @ObservationIgnored private var loadGeneration = UUID()
     @ObservationIgnored var onFinished: (() -> Void)?
 
     init(archive: MediaArchive = MediaArchive(), inferenceTimeout: Duration = .seconds(60),
+         saveInterval: Duration = .seconds(30),
          speakerAnalyzer: any MeetingSpeakerAnalyzing = FluidMeetingSpeakerAnalyzer()) {
         self.speakerAnalyzer = speakerAnalyzer
         self.archive = archive
         self.inferenceTimeout = inferenceTimeout
+        self.saveInterval = saveInterval
     }
 
     func load() {
@@ -190,6 +196,7 @@ final class MediaLibrary {
         message = nil
         stopTask = nil
         captureFailed = false
+        lastSave = nil
         replace(document)
     }
     private func replace(_ document: MediaDocument) {
@@ -208,7 +215,41 @@ final class MediaLibrary {
         guard let index = activeIndex else { return }
         let snapshot = documents[index]
         let archive = archive
-        try await Task.detached(priority: .utility) { try archive.save(snapshot) }.value
+        deferredSave?.cancel()
+        deferredSave = nil
+        // In order: an older snapshot must never land on top of a newer one.
+        let previous = saving
+        let save = Task.detached(priority: .utility) {
+            _ = await previous?.result
+            try archive.save(snapshot)
+        }
+        saving = save
+        try await save.value
+        lastSave = .now
+    }
+
+    /// Each save rewrites the whole document, so saving after every segment of a long meeting
+    /// writes far more than the transcript itself. New text reaches the disk within
+    /// `saveInterval`; a crash before that costs no audio, because Resume transcribes the
+    /// segments without text.
+    private func persistIfDue() async throws {
+        let wait = lastSave.map { saveInterval - $0.duration(to: .now) } ?? .zero
+        guard wait > .zero else { return try await persist() }
+        guard deferredSave == nil else { return }
+        deferredSave = Task { [weak self] in
+            try? await Task.sleep(for: wait)
+            guard !Task.isCancelled else { return }
+            // A failure here comes back at the next save, which reports it.
+            try? await self?.persist()
+        }
+    }
+
+    /// Writes text that is still waiting for its save, or waits for the save already running.
+    /// Called before the app quits.
+    func flush() async throws {
+        if deferredSave != nil { return try await persist() }
+        // The save may be the one that failed at the previous attempt to quit: try it again.
+        if case .failure? = await saving?.result { try await persist() }
     }
 
     /// A single inference at a time. Never re-transcribe the growing meeting from the start.
@@ -223,7 +264,7 @@ final class MediaLibrary {
                 let samples = try await Task.detached { try archive.samples(segment, documentID: document.id) }.value
                 if MediaAudioActivity.isDigitalSilence(samples) {
                     documents[index].segments[next].text = ""
-                    try await persist()
+                    try await persistIfDue()
                     continue
                 }
                 // Parakeet refuses anything under 300 ms, and the end of a file or of a meeting is
@@ -244,7 +285,7 @@ final class MediaLibrary {
                     }
                     try Task.checkCancellation()
                     documents[index].segments[next].text = corrector.correct(text).trimmingCharacters(in: .whitespacesAndNewlines)
-                    try await persist()
+                    try await persistIfDue()
                 } catch {
                     documents[index].segments[next].error = error.localizedDescription
                     throw error
