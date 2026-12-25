@@ -327,8 +327,8 @@ Targets on M2 or later. "Streaming partial decode" means the first hypothesis wo
 showing partial text. After at least 3 seconds, a conservative 450 ms quiet interval can close
 one phrase. A single worker at user-initiated priority decodes each completed phrase once; stop reuses those results
 and decodes the remaining original PCM, including samples not yet delivered by the audio pump.
-Do not hard-cut speech: after 15 seconds without a safe boundary, defer the remaining phrase to
-stop. Consequently the latency targets above are targets, not an unconditional guarantee.
+Do not hard-cut speech: a longer stretch is decoded whole at the next pause, and after 60 seconds
+without a safe boundary the rest is deferred to stop. Consequently the latency targets above are targets, not an unconditional guarantee.
 Whisper continues to use its batch path. Missing/reordered audio callbacks, queue overflow, or a
 failed/empty background decode fall back to the original complete recording. Keep the existing
 recovery, frozen engine/language, cancellation/quarantine, vocabulary and final-only insertion
