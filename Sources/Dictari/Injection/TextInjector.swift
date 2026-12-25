@@ -113,6 +113,8 @@ final class TextInjector {
     private let focus = FocusInspector()
     /// Invalidates a pending clipboard restore as soon as a newer delivery starts.
     private var injectionGeneration: UInt = 0
+    /// What the clipboard held before a delivery whose restore is still pending.
+    private var borrowedClipboard: BorrowedClipboard?
     /// Test seam: lets tests observe or fail pasteboard writes without touching `.general`.
     private let clipboardWriter: (@MainActor (String) -> Bool)?
 
@@ -200,30 +202,24 @@ final class TextInjector {
             return clipboardDelivery(prepared, success: .secureFieldBlocked)
         }
 
-        injectionGeneration &+= 1
-        let generation = injectionGeneration
-        let snapshot = restoreClipboard ? snapshotPasteboard() : []
         // The pasteboard is written for `.type` too: if the keystrokes are dropped, the user
         // still holds the transcript.
-        guard writeStringToPasteboard(prepared) else {
+        guard let borrowed = borrowClipboard(for: prepared) else {
             return InjectionDelivery(initialResult: .clipboardWriteFailed, receipt: nil)
         }
-        let ownership = ClipboardOwnershipToken(
-            injectionGeneration: generation,
-            pasteboardChangeCount: pasteboard.changeCount
-        )
         let posted = switch method {
         case .paste: synthesizePasteShortcut()
         case .type: synthesizeTyping(prepared)
         }
         guard posted else {
             Self.log.notice("could not create keyboard events — clipboard only")
+            borrowedClipboard = nil
             return InjectionDelivery(initialResult: .copiedToClipboard, receipt: nil)
         }
 
         let receipt = InjectionVerificationReceipt()
         let shouldRestore = restoreClipboard
-        Task { [snapshot] in
+        Task {
             let outcome: InjectionVerificationOutcome
             if let element, let before {
                 outcome = await focus.awaitChange(of: element, from: before, within: Self.verificationBudget)
@@ -235,7 +231,9 @@ final class TextInjector {
             await receipt.resolve(outcome)
             if outcome == .failed { Self.log.notice("paste not observed — transcript left on the clipboard") }
             guard shouldRestore else { return }
-            await self.restorePasteboardAfterVerification(snapshot, outcome: outcome, ownership: ownership)
+            await self.restorePasteboardAfterVerification(
+                borrowed.snapshot, outcome: outcome, ownership: borrowed.ownership
+            )
         }
         return InjectionDelivery(initialResult: .pasteUnverified, receipt: receipt)
     }
@@ -331,6 +329,38 @@ final class TextInjector {
         }
     }
 
+    struct BorrowedClipboard {
+        let snapshot: [[NSPasteboard.PasteboardType: Data]]
+        let ownership: ClipboardOwnershipToken
+    }
+
+    /// Puts `text` on the pasteboard and remembers what to put back. When the previous delivery's
+    /// restore has not run yet, the pasteboard holds that transcript, not the user's clipboard, so
+    /// the content saved then is carried over.
+    func borrowClipboard(for text: String) -> BorrowedClipboard? {
+        injectionGeneration &+= 1
+        var snapshot: [[NSPasteboard.PasteboardType: Data]] = []
+        if restoreClipboard {
+            if let earlier = borrowedClipboard,
+               earlier.ownership.pasteboardChangeCount == pasteboard.changeCount {
+                snapshot = earlier.snapshot
+            } else {
+                snapshot = snapshotPasteboard()
+            }
+        }
+        borrowedClipboard = nil
+        guard writeStringToPasteboard(text) else { return nil }
+        let borrowed = BorrowedClipboard(
+            snapshot: snapshot,
+            ownership: ClipboardOwnershipToken(
+                injectionGeneration: injectionGeneration,
+                pasteboardChangeCount: pasteboard.changeCount
+            )
+        )
+        if restoreClipboard { borrowedClipboard = borrowed }
+        return borrowed
+    }
+
     /// Restores a previously captured pasteboard snapshot.
     func restorePasteboard(_ snapshot: [[NSPasteboard.PasteboardType: Data]]) {
         pasteboard.clearContents()
@@ -354,6 +384,7 @@ final class TextInjector {
         outcome: InjectionVerificationOutcome,
         ownership: ClipboardOwnershipToken
     ) async {
+        if borrowedClipboard?.ownership == ownership { borrowedClipboard = nil }
         guard outcome != .failed else { return }
         guard Self.ownsDeferredClipboard(
             expected: ownership,
