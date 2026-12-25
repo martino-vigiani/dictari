@@ -248,7 +248,9 @@ final class MediaLibrary {
     /// Writes text that is still waiting for its save, or waits for the save already running.
     /// Called before the app quits.
     func flush() async throws {
-        if deferredSave != nil { try await persist() } else { _ = await saving?.result }
+        if deferredSave != nil { return try await persist() }
+        // The save may be the one that failed at the previous attempt to quit: try it again.
+        if case .failure? = await saving?.result { try await persist() }
     }
 
     /// A single inference at a time. Never re-transcribe the growing meeting from the start.
