@@ -6,7 +6,8 @@ import ScreenCaptureKit
 final class MediaLibrary {
     private(set) var documents: [MediaDocument] = []
     private(set) var isBusy = false
-    private(set) var isRecording = false
+    /// Written only here; not private so that a test can stand in for a running capture.
+    var isRecording = false
     private(set) var isAnalyzingSpeakers = false
     private(set) var speakerAnalysisProgress: Double?
     @ObservationIgnored private let speakerAnalyzer: any MeetingSpeakerAnalyzing
@@ -261,7 +262,13 @@ final class MediaLibrary {
                 let segment = documents[index].segments[next]
                 let document = documents[index]
                 let archive = archive
-                let samples = try await Task.detached { try archive.samples(segment, documentID: document.id) }.value
+                let samples: [Float]
+                do {
+                    samples = try await Task.detached { try archive.samples(segment, documentID: document.id) }.value
+                } catch {
+                    await waitForRecordingToEnd(after: error)
+                    throw error
+                }
                 if MediaAudioActivity.isDigitalSilence(samples) {
                     documents[index].segments[next].text = ""
                     try await persistIfDue()
@@ -288,6 +295,7 @@ final class MediaLibrary {
                     try await persistIfDue()
                 } catch {
                     documents[index].segments[next].error = error.localizedDescription
+                    await waitForRecordingToEnd(after: error)
                     throw error
                 }
             } else if isRecording {
@@ -302,15 +310,28 @@ final class MediaLibrary {
             }
         }
     }
+    /// A model error must not end a meeting: what is said next could never be recorded again,
+    /// while saved audio can be transcribed later with Resume.
+    private func waitForRecordingToEnd(after error: Error) async {
+        guard isRecording, !Task.isCancelled else { return }
+        message = error.localizedDescription
+        while isRecording, !Task.isCancelled {
+            if let index = activeIndex { documents[index].status = "Recording — waiting for next audio segment" }
+            await withCheckedContinuation { segmentWaiter = $0 }
+        }
+    }
     private func fail(_ error: Error) async {
-        message = error is CancellationError
-            ? String(localized: "Stopped. You can resume the saved audio.", comment: "Files & Meetings: processing was cancelled")
-            : error.localizedDescription
+        // A failed capture has already said so, and it matters more: the recording ended early.
+        if !captureFailed {
+            message = error is CancellationError
+                ? String(localized: "Stopped. You can resume the saved audio.", comment: "Files & Meetings: processing was cancelled")
+                : error.localizedDescription
+        }
         guard let index = activeIndex else { return }
         let archive = archive
         let snapshot = documents[index]
         if let recovered = try? await Task.detached(operation: { try archive.recoverSegments(snapshot) }).value { replace(recovered) }
-        if let index = activeIndex { documents[index].status = "Interrupted — audio retained" }
+        if let index = activeIndex { documents[index].status = captureFailed ? "Interrupted — capture error" : "Interrupted — audio retained" }
         do { try await persist() } catch {
             message = String(localized: "Could not save the transcript: \(error.localizedDescription). Audio chunks remain in the archive folder.")
         }
