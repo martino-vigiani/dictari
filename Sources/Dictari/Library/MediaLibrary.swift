@@ -21,14 +21,18 @@ final class MediaLibrary {
     private(set) var waitingForEngine = false
     @ObservationIgnored private var pendingOperations = Set<UUID>()
     @ObservationIgnored private let inferenceTimeout: Duration
+    @ObservationIgnored private let saveInterval: Duration
+    @ObservationIgnored private var lastSave: ContinuousClock.Instant?
     @ObservationIgnored private var loadGeneration = UUID()
     @ObservationIgnored var onFinished: (() -> Void)?
 
     init(archive: MediaArchive = MediaArchive(), inferenceTimeout: Duration = .seconds(60),
+         saveInterval: Duration = .seconds(30),
          speakerAnalyzer: any MeetingSpeakerAnalyzing = FluidMeetingSpeakerAnalyzer()) {
         self.speakerAnalyzer = speakerAnalyzer
         self.archive = archive
         self.inferenceTimeout = inferenceTimeout
+        self.saveInterval = saveInterval
     }
 
     func load() {
@@ -191,6 +195,7 @@ final class MediaLibrary {
         message = nil
         stopTask = nil
         captureFailed = false
+        lastSave = nil
         replace(document)
     }
     private func replace(_ document: MediaDocument) {
@@ -210,6 +215,15 @@ final class MediaLibrary {
         let snapshot = documents[index]
         let archive = archive
         try await Task.detached(priority: .utility) { try archive.save(snapshot) }.value
+        lastSave = .now
+    }
+
+    /// Each save rewrites the whole document, so saving after every segment of a long meeting
+    /// writes far more than the transcript itself. A crash costs at most `saveInterval` of text,
+    /// never audio: Resume transcribes the segments that have none. The end always saves.
+    private func persistIfDue() async throws {
+        if let lastSave, lastSave.duration(to: .now) < saveInterval { return }
+        try await persist()
     }
 
     /// A single inference at a time. Never re-transcribe the growing meeting from the start.
@@ -224,7 +238,7 @@ final class MediaLibrary {
                 let samples = try await Task.detached { try archive.samples(segment, documentID: document.id) }.value
                 if MediaAudioActivity.isDigitalSilence(samples) {
                     documents[index].segments[next].text = ""
-                    try await persist()
+                    try await persistIfDue()
                     continue
                 }
                 // Parakeet refuses anything under 300 ms, and the end of a file or of a meeting is
@@ -245,7 +259,7 @@ final class MediaLibrary {
                     }
                     try Task.checkCancellation()
                     documents[index].segments[next].text = corrector.correct(text).trimmingCharacters(in: .whitespacesAndNewlines)
-                    try await persist()
+                    try await persistIfDue()
                 } catch {
                     documents[index].segments[next].error = error.localizedDescription
                     throw error
