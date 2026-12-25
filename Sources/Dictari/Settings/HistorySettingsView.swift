@@ -345,8 +345,6 @@ struct HistorySettingsView: View {
     }
 }
 
-// MARK: - Entry row
-
 // MARK: - Empty state
 
 private struct HistoryEmptyStateView: View {
