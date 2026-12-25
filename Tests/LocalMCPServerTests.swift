@@ -185,7 +185,15 @@ final class LocalMCPServerTests: XCTestCase {
         XCTAssertEqual(seconds("2026-06-01 14:00"), noonUTC)
         XCTAssertEqual(seconds("2026-06-01"), noonUTC - 14 * 3_600)
         XCTAssertEqual(try XCTUnwrap(seconds("2026-06-01", endOfDay: true)), noonUTC + 10 * 3_600, accuracy: 0.01)
+        XCTAssertEqual(seconds("2026-06-01T12:00Z"), noonUTC)
+        XCTAssertEqual(seconds("2026-06-01T14:00+02:00"), noonUTC)
         XCTAssertNil(seconds("01/06/2026"))
+        XCTAssertNil(seconds("26-06-01"))
+
+        // Midnight does not exist on this day in Cairo: clocks go from 00:00 to 01:00.
+        let cairo = try XCTUnwrap(TimeZone(identifier: "Africa/Cairo"))
+        let start = LocalMCPService.date(from: "2026-04-24", endOfDay: false, timeZone: cairo)
+        XCTAssertEqual(start?.timeIntervalSince1970, 1_776_981_600) // 2026-04-23T22:00:00Z
     }
 
     private func request(method: String, parameters: [String: Any]? = nil) throws -> [String: Any] {

@@ -508,7 +508,7 @@ final class LocalMCPService: @unchecked Sendable {
         let dayFormatter = DateFormatter()
         dayFormatter.calendar = Calendar(identifier: .gregorian)
         dayFormatter.locale = Locale(identifier: "en_US_POSIX")
-        dayFormatter.timeZone = TimeZone(secondsFromGMT: 0)
+        // Local days, like the date limits.
         dayFormatter.dateFormat = "yyyy-MM-dd"
         for entry in successful {
             appWords[entry.appName ?? "Unknown", default: 0] += entry.wordCount
@@ -866,7 +866,7 @@ final class LocalMCPService: @unchecked Sendable {
     }
 
     private static let dateFormats =
-        "ISO 8601 date or date-time. Without a time zone it is local time; a bare date covers the whole day."
+        "ISO 8601 date or date-time. Without a time zone it is local time; a bare date covers the whole day. A number is seconds since 2001-01-01 UTC."
 
     /// An unreadable date must fail: ignoring it would answer for the whole history instead.
     private func dateArgument(_ name: String, in arguments: [String: Any]) throws -> Date? {
@@ -883,6 +883,8 @@ final class LocalMCPService: @unchecked Sendable {
     }
 
     static func date(from string: String, endOfDay: Bool, timeZone: TimeZone = .current) -> Date? {
+        // DateFormatter reads "26-05-09" as the year 26, which would mean the whole history.
+        guard string.prefix(while: \.isNumber).count == 4 else { return nil }
         let formatter = ISO8601DateFormatter()
         for options in [ISO8601DateFormatter.Options.withInternetDateTime,
                         [.withInternetDateTime, .withFractionalSeconds]] {
@@ -895,16 +897,17 @@ final class LocalMCPService: @unchecked Sendable {
         local.timeZone = timeZone
         local.isLenient = false
         for format in ["yyyy-MM-dd'T'HH:mm:ss.SSS", "yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd'T'HH:mm",
-                       "yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd HH:mm"] {
+                       "yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd HH:mm", "yyyy-MM-dd'T'HH:mmXXXXX"] {
             local.dateFormat = format
             if let date = local.date(from: string) { return date }
         }
-        local.dateFormat = "yyyy-MM-dd"
-        guard let day = local.date(from: string) else { return nil }
-        guard endOfDay else { return day }
+        // Read at noon: where daylight saving skips midnight, the day has no 00:00 to parse.
+        local.dateFormat = "yyyy-MM-dd HH"
+        guard let noon = local.date(from: string + " 12") else { return nil }
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = timeZone
-        return calendar.dateInterval(of: .day, for: day)?.end.addingTimeInterval(-0.001)
+        guard let day = calendar.dateInterval(of: .day, for: noon) else { return nil }
+        return endOfDay ? day.end.addingTimeInterval(-0.001) : day.start
     }
 
     private func isoString(_ date: Date) -> String {
