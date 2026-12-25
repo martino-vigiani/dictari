@@ -1079,20 +1079,29 @@ private struct MediaTranscriptPreview: View {
             }
         }
         .monoAnimation(Motion.swap, value: blocks.isEmpty)
-        .task(id: refreshKey) {
-            let segments = document.segments
-            // Both the blocks and the styled string are built off the main actor: for a
-            // four-hour recording the AttributedString alone is thousands of styled runs.
-            let (value, styled) = await Task.detached(priority: .utility) {
-                let value = Self.blocks(from: segments)
-                return (value, Self.attributed(value))
-            }.value
-            guard !Task.isCancelled else { return }
-            text = styled
-            blocks = value
-            loaded = true
+        .task(id: refreshKey) { await refresh() }
+        // The last segments must not wait for the next step when nobody speaks.
+        .task(id: doneCount) {
+            guard isActive, (try? await Task.sleep(for: .seconds(10))) != nil else { return }
+            await refresh()
         }
     }
+
+    private func refresh() async {
+        let segments = document.segments
+        // Both the blocks and the styled string are built off the main actor: for a
+        // four-hour recording the AttributedString alone is thousands of styled runs.
+        let (value, styled) = await Task.detached(priority: .utility) {
+            let value = Self.blocks(from: segments)
+            return (value, Self.attributed(value))
+        }.value
+        guard !Task.isCancelled else { return }
+        text = styled
+        blocks = value
+        loaded = true
+    }
+
+    private var doneCount: Int { document.segments.count { $0.text != nil } }
 
     private struct RefreshKey: Equatable {
         var step = 0
@@ -1104,8 +1113,7 @@ private struct MediaTranscriptPreview: View {
     /// few segments, never more than 12 (a minute of meeting). The end always shows everything.
     private var refreshKey: RefreshKey {
         guard isActive else { return RefreshKey(segments: document.segments) }
-        let done = document.segments.count { $0.text != nil }
-        return RefreshKey(step: done / min(12, 1 + done / 50))
+        return RefreshKey(step: doneCount / min(12, 1 + doneCount / 50))
     }
 
     /// Any segment still without text means work is pending for this document.
