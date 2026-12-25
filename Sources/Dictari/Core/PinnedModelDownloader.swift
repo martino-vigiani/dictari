@@ -325,9 +325,13 @@ extension ModelFiles {
         defer { if !keepsPartial { try? fileManager.removeItem(at: partial) } }
 
         let handle = try FileHandle(forWritingTo: partial)
-        try handle.seekToEnd()
         var handleOpen = true
         defer { if handleOpen { try? handle.close() } }
+        // New bytes must follow exactly the ones the hash state covers.
+        let end = try handle.seekToEnd()
+        guard end == UInt64(transfer.written) else {
+            throw ModelIntegrityError.sizeMismatch(path: file.path, expected: transfer.written, actual: Int64(end))
+        }
 
         do {
             for try await chunk in chunks {

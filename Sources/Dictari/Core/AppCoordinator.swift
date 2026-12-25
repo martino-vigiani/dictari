@@ -765,7 +765,7 @@ final class AppCoordinator {
 
         let operationID = UUID()
         let previousModelState = modelState
-        let wasDownloaded = ModelFiles.cachedStatus(desc).downloaded
+        let (wasDownloaded, bytesBefore) = ModelFiles.cachedStatus(desc)
         let wasActive = settings.data.activeModelID == desc.id
 
         let candidate = Self.makeEngine(for: desc)
@@ -785,7 +785,7 @@ final class AppCoordinator {
                 desc,
                 candidate: candidate,
                 activateOnSuccess: activateOnSuccess,
-                wasDownloaded: wasDownloaded,
+                hadFiles: bytesBefore > 0,
                 wasActive: wasActive,
                 previousModelState: previousModelState,
                 purpose: purpose,
@@ -801,7 +801,7 @@ final class AppCoordinator {
         _ desc: ModelDescriptor,
         candidate: any TranscriptionEngine,
         activateOnSuccess: Bool,
-        wasDownloaded: Bool,
+        hadFiles: Bool,
         wasActive: Bool,
         previousModelState: ModelState,
         purpose: ModelPreparationPurpose,
@@ -853,7 +853,7 @@ final class AppCoordinator {
                 || ModelDownloadFailure.isCancellation(error)
             let failure = ModelDownloadFailure(model: desc, purpose: purpose, error: error)
 
-            if failure.discardsFiles(wasDownloaded: wasDownloaded, cancelled: cancelled) {
+            if failure.discardsFiles(hadFiles: hadFiles, cancelled: cancelled) {
                 ModelFiles.delete(desc)
             }
             ModelFiles.invalidateStatusCache()

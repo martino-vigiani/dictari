@@ -531,16 +531,21 @@ final class ModelDownloadFailureTests: XCTestCase {
 
     func testOnlyANetworkFailureKeepsAPartialDownload() {
         let network = ModelDownloadFailure(model: model, error: URLError(.networkConnectionLost))
-        XCTAssertFalse(network.discardsFiles(wasDownloaded: false, cancelled: false))
-        XCTAssertTrue(network.discardsFiles(wasDownloaded: false, cancelled: true))
+        XCTAssertFalse(network.discardsFiles(hadFiles: false, cancelled: false))
+        XCTAssertTrue(network.discardsFiles(hadFiles: false, cancelled: true))
+        XCTAssertFalse(network.discardsFiles(hadFiles: true, cancelled: true))
+
+        // A 429 or 503 on Retry must not throw away what the first attempt downloaded.
+        let server = ModelDownloadFailure(model: model, error: URLError(.badServerResponse))
+        XCTAssertFalse(server.discardsFiles(hadFiles: false, cancelled: false))
 
         let diskFull = ModelDownloadFailure(model: model, error: CocoaError(.fileWriteOutOfSpace))
-        XCTAssertTrue(diskFull.discardsFiles(wasDownloaded: false, cancelled: false))
-        XCTAssertFalse(diskFull.discardsFiles(wasDownloaded: true, cancelled: false))
+        XCTAssertTrue(diskFull.discardsFiles(hadFiles: false, cancelled: false))
+        XCTAssertFalse(diskFull.discardsFiles(hadFiles: true, cancelled: false))
 
         let corrupt = ModelDownloadFailure(model: model, error: ModelIntegrityError.missingFile(path: "weights.bin"))
-        XCTAssertTrue(corrupt.discardsFiles(wasDownloaded: true, cancelled: false))
-        XCTAssertFalse(corrupt.discardsFiles(wasDownloaded: true, cancelled: true))
+        XCTAssertTrue(corrupt.discardsFiles(hadFiles: true, cancelled: false))
+        XCTAssertFalse(corrupt.discardsFiles(hadFiles: true, cancelled: true))
     }
 
     func testDownloadStateCarriesRetryPurposeAndProgress() {

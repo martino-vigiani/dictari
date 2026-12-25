@@ -398,7 +398,11 @@ enum ModelFiles {
         switch desc.backend {
         case .whisperKit:
             guard let folder = location(forVariant: desc.whisperKitName) else { return false }
-            return isComplete(folder) && hasEveryListedFile(modelID: desc.whisperKitName, directory: folder)
+            guard isComplete(folder), hasEveryListedFile(modelID: desc.whisperKitName, directory: folder)
+            else { return false }
+            // The tokenizer is downloaded last and nothing loads without it.
+            guard let tokenizer = whisperTokenizer(forVariant: desc.whisperKitName) else { return true }
+            return hasEveryListedFile(modelID: tokenizer.modelID, directory: tokenizer.directory)
         case .parakeet:
             let variant = desc.parakeetVariant ?? .v3
             let folder = parakeetDirectory(for: variant)
@@ -450,6 +454,21 @@ enum ModelFiles {
         modelsRoot
             .appendingPathComponent("models/argmaxinc/whisperkit-coreml", isDirectory: true)
             .appendingPathComponent(variant, isDirectory: true)
+    }
+
+    /// Manifest entry and folder of the tokenizer a variant needs, in WhisperKit's own Hub layout
+    /// so an existing cache keeps working offline.
+    static func whisperTokenizer(
+        forVariant variant: String, modelsRoot: URL = AppPaths.models
+    ) -> (modelID: String, directory: URL)? {
+        let name: String
+        switch variant {
+        case "openai_whisper-base": name = "whisper-base"
+        case "openai_whisper-large-v3-v20240930_turbo": name = "whisper-large-v3"
+        default: return nil
+        }
+        return ("tokenizer-" + name,
+                modelsRoot.appendingPathComponent("models/openai/" + name, isDirectory: true))
     }
 
     /// The on-disk folder for a WhisperKit variant (e.g. "openai_whisper-small"), or nil.

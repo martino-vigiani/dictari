@@ -184,24 +184,11 @@ final actor WhisperKitEngine: TranscriptionEngine {
         // WhisperKit.loadModels() otherwise calls ModelUtilities.loadTokenizer(), whose
         // local-parse failure falls back to an unpinned Hub download. Build the tokenizer
         // from exactly two reviewed JSON byte arrays and install it before loadModels().
-        let tokenizerID: String
-        let tokenizerRepo: String
-        switch modelName {
-        case "openai_whisper-base":
-            tokenizerID = "tokenizer-whisper-base"
-            tokenizerRepo = "openai/whisper-base"
-        case "openai_whisper-large-v3-v20240930_turbo":
-            tokenizerID = "tokenizer-whisper-large-v3"
-            tokenizerRepo = "openai/whisper-large-v3"
-        default:
+        guard let (tokenizerID, tokenizerDirectory) = ModelFiles.whisperTokenizer(forVariant: modelName) else {
             throw ModelIntegrityError.missingModel(modelName)
         }
-        // Reuse WhisperKit's existing tokenizer cache so an already-installed model still
-        // works offline after an app upgrade. We parse only the two verified JSON byte
-        // arrays below; any other cache neighbors are never passed to a Hub loader.
-        let tokenizerDirectory = HubApi(downloadBase: AppPaths.models).localRepoLocation(
-            HubApi.Repo(id: tokenizerRepo)
-        )
+        // We parse only the two verified JSON byte arrays below; any other cache neighbors are
+        // never passed to a Hub loader.
         do {
             try await ModelFiles.ensureBundledModel(
                 modelID: tokenizerID, directory: tokenizerDirectory

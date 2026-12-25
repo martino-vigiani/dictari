@@ -338,11 +338,12 @@ struct ModelDownloadFailure: Equatable, Sendable {
     }
 
     /// After a network failure the partial download stays, so Retry continues it. Cancelling, a
-    /// full disk or any other failure removes it. A complete model goes only when its files are
-    /// known to be damaged: keeping them would make every Retry fail at the same point.
-    func discardsFiles(wasDownloaded: Bool, cancelled: Bool) -> Bool {
+    /// full disk or any other failure removes what this attempt downloaded. Files that were there
+    /// before go only when they are known to be damaged: keeping those would make every Retry
+    /// fail at the same point.
+    func discardsFiles(hadFiles: Bool, cancelled: Bool) -> Bool {
         if !cancelled, kind == .corruptFiles { return true }
-        return !wasDownloaded && (cancelled || kind != .network)
+        return !hadFiles && (cancelled || kind != .network)
     }
 
     static func isCancellation(_ error: any Error) -> Bool {
@@ -390,21 +391,8 @@ struct ModelDownloadFailure: Equatable, Sendable {
             return .corruptFiles
         }
 
-        let networkCodes: Set<Int> = [
-            NSURLErrorTimedOut,
-            NSURLErrorCannotFindHost,
-            NSURLErrorCannotConnectToHost,
-            NSURLErrorNetworkConnectionLost,
-            NSURLErrorDNSLookupFailed,
-            NSURLErrorNotConnectedToInternet,
-            NSURLErrorInternationalRoamingOff,
-            NSURLErrorCallIsActive,
-            NSURLErrorDataNotAllowed,
-            NSURLErrorSecureConnectionFailed,
-        ]
-        if errors.contains(where: {
-            $0.domain == NSURLErrorDomain && networkCodes.contains($0.code)
-        }) {
+        // A server error or a captive portal's certificate is as temporary as a dropped connection.
+        if errors.contains(where: { $0.domain == NSURLErrorDomain }) {
             return .network
         }
 
