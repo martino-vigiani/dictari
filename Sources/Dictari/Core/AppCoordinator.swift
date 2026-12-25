@@ -254,8 +254,8 @@ final class AppCoordinator {
     /// A conversation's words that could not be pasted, in speaking order. It fills the
     /// listening pill's transcript card and is exactly what that card's Copy button copies.
     private(set) var conversationCopiedTranscript = ""
-    /// The last attempt to copy it was refused, so the pasteboard does not hold it.
-    private var conversationCopyFailed = false
+    /// The pasteboard's change count when it refused the last copy; nil when the copy worked.
+    private var conversationCopyRefusedAt: Int?
     /// How the listening pill is drawn during a conversation (see `ConversationPolicy`).
     var conversationPillLayout: ConversationPillLayout {
         ConversationPolicy.pillLayout(state: state, conversationActive: conversationActive,
@@ -2311,7 +2311,11 @@ final class AppCoordinator {
     /// The conversation card's Copy: the whole conversation's unpasted text, not one segment.
     func copyConversationTranscript() {
         guard conversationActive, !conversationCopiedTranscript.isEmpty else { return }
-        _ = writeClipboard(conversationCopiedTranscript)
+        copyConversation(conversationCopiedTranscript)
+    }
+
+    private func copyConversation(_ text: String) {
+        conversationCopyRefusedAt = writeClipboard(text) ? nil : injector.pasteboard.changeCount
     }
 
     func toggleTranscriptExpansion() {
@@ -2581,7 +2585,7 @@ final class AppCoordinator {
         conversationCopiedTranscript = text
         lastTranscript = text
         lastTranscriptUncertainty = nil
-        conversationCopyFailed = !writeClipboard(text)
+        copyConversation(text)
     }
 
     private func conversationSegmentFailed(_ segment: (conversationID: UUID, index: Int),
@@ -2606,14 +2610,15 @@ final class AppCoordinator {
 
     private func presentConversationEnd(_ id: UUID) {
         guard let session = conversation, session.id == id else { return }
-        let copyFailed = conversationCopyFailed
+        let copyRefusedAt = conversationCopyRefusedAt
         clearConversation()
         switch ConversationPolicy.endPresentation(session.outcome) {
         case .copied(let text):
             lastTranscript = text
             lastTranscriptUncertainty = nil
-            // Try again only after a refusal: the user may have copied something else since.
-            if copyFailed, !writeClipboard(text) {
+            // Try once more, unless the user has copied something else since.
+            if let copyRefusedAt,
+               injector.pasteboard.changeCount != copyRefusedAt || !writeClipboard(text) {
                 setState(.error(String(localized: "Copy failed — transcript saved in History", comment: "Pill error")))
                 scheduleHide(after: FeedbackTiming.errorHoldSeconds)
                 return
@@ -2640,7 +2645,7 @@ final class AppCoordinator {
         conversation = nil
         conversationActive = false
         conversationCopiedTranscript = ""
-        conversationCopyFailed = false
+        conversationCopyRefusedAt = nil
     }
 
     // MARK: - Inference isolation

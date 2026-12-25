@@ -81,6 +81,14 @@ final class BackgroundTranscriptionTests: XCTestCase {
         try await engine.waitForCalls(2)
         _ = try await audible.finish(samples: long + [Float](repeating: 0.05, count: 2_383))
         XCTAssertEqual(engine.calls.last?.samples.count, long.count + 2_383)
+
+        // After a soft voice, the same level is a word and not room noise.
+        let soft = [Float](repeating: 0.02, count: 20 * 16_000) + pause
+        let softSession = BackgroundTranscriptionSession(engine: engine, language: "it")
+        softSession.append(soft, at: 0)
+        try await engine.waitForCalls(4)
+        _ = try await softSession.finish(samples: soft + [Float](repeating: 0.001, count: 2_383))
+        XCTAssertEqual(engine.calls.count, 5)
     }
 
     func testEmptyRedecodeOfTheLastPhraseKeepsItsCommittedText() async throws {

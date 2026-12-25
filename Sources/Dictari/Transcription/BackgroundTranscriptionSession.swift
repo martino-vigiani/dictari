@@ -178,7 +178,8 @@ final class BackgroundTranscriptionSession: @unchecked Sendable {
                 if samples.count - start < Self.minimumDecodeSamples, let last = phraseStarts.last {
                     // A long phrase takes several model windows, and stop would wait for all of
                     // them again just to hear room noise that already counted as a pause.
-                    if start - last > Self.longPhraseSamples, BackgroundPhraseSegmenter.isQuiet(samples[start...]) {
+                    if start - last > Self.longPhraseSamples, 
+                       BackgroundPhraseSegmenter.isQuiet(samples[start...], after: samples[last..<start]) {
                         return TranscriptionOutput.joined(phrases)
                     }
                     phraseStarts.removeLast()
@@ -216,13 +217,20 @@ struct BackgroundPhraseSegmenter {
     }
 
     private static let typicalSamples = 15 * 16_000
-    private static let quietCeiling: Float = 0.0015
 
-    /// Whether no 10 ms of `samples` rises above what can count as a pause.
-    static func isQuiet(_ samples: ArraySlice<Float>) -> Bool {
-        stride(from: samples.startIndex, to: samples.endIndex, by: 160).allSatisfy { start in
+    private static func quietThreshold(peakRMS: Float) -> Float {
+        max(0.0001, min(0.0015, peakRMS * 0.04))
+    }
+
+    /// Whether every 10 ms of `tail` would have counted as a pause inside `phrase`.
+    static func isQuiet(_ tail: ArraySlice<Float>, after phrase: ArraySlice<Float>) -> Bool {
+        peakRMS(tail) <= quietThreshold(peakRMS: peakRMS(phrase))
+    }
+
+    private static func peakRMS(_ samples: ArraySlice<Float>) -> Float {
+        stride(from: samples.startIndex, to: samples.endIndex, by: 160).reduce(0) { peak, start in
             let frame = samples[start..<min(start + 160, samples.endIndex)]
-            return (frame.reduce(0) { $0 + $1 * $1 } / Float(frame.count)).squareRoot() <= quietCeiling
+            return max(peak, (frame.reduce(0) { $0 + $1 * $1 } / Float(frame.count)).squareRoot())
         }
     }
 
@@ -248,7 +256,7 @@ struct BackgroundPhraseSegmenter {
             // Only a sustained, very quiet interval can close a phrase. Relative threshold
             // retains soft consonants; the absolute cap avoids treating quiet words as pauses
             // after a loud syllable. Background noise simply keeps the batch fallback active.
-            let quietThreshold = max(0.0001, min(Self.quietCeiling, peakRMS * 0.04))
+            let quietThreshold = Self.quietThreshold(peakRMS: peakRMS)
             if rms > quietThreshold {
                 sawSpeech = true
                 quietCount = 0

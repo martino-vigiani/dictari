@@ -250,6 +250,18 @@ extension MediaLibraryTests {
         }
     }
 
+    func testFlushTriesAgainAfterAFailedSave() async throws {
+        try await withStalledTranscription(saveInterval: .seconds(3_600)) { archive, library in
+            let folder = try XCTUnwrap(FileManager.default.contentsOfDirectory(at: archive.root, includingPropertiesForKeys: nil).first)
+            try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path)
+            do { try await library.flush(); XCTFail("the folder is read-only") } catch { }
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+            XCTAssertEqual(try self.savedTexts(archive), 1)
+            try await library.flush()
+            XCTAssertEqual(try self.savedTexts(archive), 2)
+        }
+    }
+
     private func savedTexts(_ archive: MediaArchive) throws -> Int {
         try archive.list()[0].segments.compactMap(\.text).count
     }
