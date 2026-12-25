@@ -397,12 +397,27 @@ enum ModelFiles {
     static func isDownloaded(_ desc: ModelDescriptor) -> Bool {
         switch desc.backend {
         case .whisperKit:
-            return isDownloaded(desc.whisperKitName)
+            guard let folder = location(forVariant: desc.whisperKitName) else { return false }
+            return isComplete(folder) && hasEveryListedFile(modelID: desc.whisperKitName, directory: folder)
         case .parakeet:
             let variant = desc.parakeetVariant ?? .v3
-            return AsrModels.modelsExist(
-                at: parakeetDirectory(for: variant), version: parakeetVersion(for: variant)
-            )
+            let folder = parakeetDirectory(for: variant)
+            return AsrModels.modelsExist(at: folder, version: parakeetVersion(for: variant))
+                && hasEveryListedFile(modelID: variant.manifestModelID, directory: folder)
+        }
+    }
+
+    /// Presence and size of every file in the manifest, without hashing: an interrupted download
+    /// leaves complete files behind on purpose and must not pass for an installed model.
+    static func hasEveryListedFile(
+        modelID: String, directory: URL, manifestData: Data? = nil
+    ) -> Bool {
+        guard let manifest = try? manifestData ?? bundledManifestData(),
+              let model = try? validatedModel(modelID: modelID, manifestData: manifest) else { return true }
+        return model.files.allSatisfy { file in
+            let values = try? directory.appendingPathComponent(file.path)
+                .resourceValues(forKeys: [.fileSizeKey])
+            return values?.fileSize.map(Int64.init) == file.size
         }
     }
 
@@ -413,21 +428,6 @@ enum ModelFiles {
             return sizeBytes(desc.whisperKitName)
         case .parakeet:
             return directorySize(parakeetDirectory(for: desc.parakeetVariant ?? .v3))
-        }
-    }
-
-    /// True when files for this model are present but the download never finished. The Models
-    /// screen treats this as "not downloaded"; the download path uses it to clear the remains
-    /// before retrying.
-    static func hasIncompleteFiles(_ desc: ModelDescriptor) -> Bool {
-        switch desc.backend {
-        case .whisperKit:
-            guard let url = location(forVariant: desc.whisperKitName) else { return false }
-            return !isComplete(url)
-        case .parakeet:
-            // A partial Parakeet folder is resumed, not discarded: warm-up keeps every file
-            // that already matches the manifest and fetches only the rest.
-            return false
         }
     }
 
@@ -475,11 +475,6 @@ enum ModelFiles {
     /// 8 MB on disk, and handed the user a "Use" button that could only fail at load time.
     /// CoreML cannot open an `.mlmodelc` without its `coremldata.bin`, which makes that file
     /// the honest completion marker.
-    static func isDownloaded(_ variant: String) -> Bool {
-        guard let url = location(forVariant: variant) else { return false }
-        return isComplete(url)
-    }
-
     /// True when every compiled sub-model under `url` carries its `coremldata.bin`.
     private static func isComplete(_ url: URL) -> Bool {
         let fm = FileManager.default

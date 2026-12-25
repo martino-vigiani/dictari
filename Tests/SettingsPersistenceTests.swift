@@ -529,6 +529,20 @@ final class ModelDownloadFailureTests: XCTestCase {
         XCTAssertTrue(ModelDownloadFailure.isCancellation(wrapped))
     }
 
+    func testOnlyANetworkFailureKeepsAPartialDownload() {
+        let network = ModelDownloadFailure(model: model, error: URLError(.networkConnectionLost))
+        XCTAssertFalse(network.discardsFiles(wasDownloaded: false, cancelled: false))
+        XCTAssertTrue(network.discardsFiles(wasDownloaded: false, cancelled: true))
+
+        let diskFull = ModelDownloadFailure(model: model, error: CocoaError(.fileWriteOutOfSpace))
+        XCTAssertTrue(diskFull.discardsFiles(wasDownloaded: false, cancelled: false))
+        XCTAssertFalse(diskFull.discardsFiles(wasDownloaded: true, cancelled: false))
+
+        let corrupt = ModelDownloadFailure(model: model, error: ModelIntegrityError.missingFile(path: "weights.bin"))
+        XCTAssertTrue(corrupt.discardsFiles(wasDownloaded: true, cancelled: false))
+        XCTAssertFalse(corrupt.discardsFiles(wasDownloaded: true, cancelled: true))
+    }
+
     func testDownloadStateCarriesRetryPurposeAndProgress() {
         let downloading = ModelDownloadState.downloading(
             modelID: model.id,

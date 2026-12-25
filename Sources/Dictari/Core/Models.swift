@@ -337,6 +337,14 @@ struct ModelDownloadFailure: Equatable, Sendable {
         }
     }
 
+    /// After a network failure the partial download stays, so Retry continues it. Cancelling, a
+    /// full disk or any other failure removes it. A complete model goes only when its files are
+    /// known to be damaged: keeping them would make every Retry fail at the same point.
+    func discardsFiles(wasDownloaded: Bool, cancelled: Bool) -> Bool {
+        if !cancelled, kind == .corruptFiles { return true }
+        return !wasDownloaded && (cancelled || kind != .network)
+    }
+
     static func isCancellation(_ error: any Error) -> Bool {
         if error is CancellationError { return true }
         let errors = errorChain(startingAt: error)

@@ -201,6 +201,9 @@ final actor ParakeetEngine: TranscriptionEngine {
             )
         } catch is CancellationError {
             throw CancellationError()
+        } catch let error as URLError {
+            // Its code, not its translated text, tells a network failure from the rest.
+            throw error
         } catch {
             throw TranscriptionError.modelUnavailable(error.localizedDescription)
         }

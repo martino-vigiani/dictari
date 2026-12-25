@@ -768,14 +768,6 @@ final class AppCoordinator {
         let wasDownloaded = ModelFiles.cachedStatus(desc).downloaded
         let wasActive = settings.data.activeModelID == desc.id
 
-        // An interrupted WhisperKit download can leave an apparently present but unusable
-        // `.mlmodelc` directory. Clear only known-incomplete files before the retry; a complete
-        // active model is never touched here.
-        if !wasDownloaded, ModelFiles.hasIncompleteFiles(desc) {
-            ModelFiles.delete(desc)
-            ModelFiles.invalidateStatusCache()
-        }
-
         let candidate = Self.makeEngine(for: desc)
         let purpose: ModelPreparationPurpose = activateOnSuccess ? .activate : .download
         modelPreparationID = operationID
@@ -861,10 +853,7 @@ final class AppCoordinator {
                 || ModelDownloadFailure.isCancellation(error)
             let failure = ModelDownloadFailure(model: desc, purpose: purpose, error: error)
 
-            // A new/partial download never survives failure or cancellation. A complete model
-            // is preserved unless the failure positively identifies corrupt files, in which
-            // case keeping it would make every Retry fail at the same point.
-            if !wasDownloaded || (!cancelled && failure.kind == .corruptFiles) {
+            if failure.discardsFiles(wasDownloaded: wasDownloaded, cancelled: cancelled) {
                 ModelFiles.delete(desc)
             }
             ModelFiles.invalidateStatusCache()
