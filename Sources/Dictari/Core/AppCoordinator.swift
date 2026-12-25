@@ -254,6 +254,8 @@ final class AppCoordinator {
     /// A conversation's words that could not be pasted, in speaking order. It fills the
     /// listening pill's transcript card and is exactly what that card's Copy button copies.
     private(set) var conversationCopiedTranscript = ""
+    /// The last attempt to copy it was refused, so the pasteboard does not hold it.
+    private var conversationCopyFailed = false
     /// How the listening pill is drawn during a conversation (see `ConversationPolicy`).
     var conversationPillLayout: ConversationPillLayout {
         ConversationPolicy.pillLayout(state: state, conversationActive: conversationActive,
@@ -2626,7 +2628,7 @@ final class AppCoordinator {
         conversationCopiedTranscript = text
         lastTranscript = text
         lastTranscriptUncertainty = nil
-        _ = writeClipboard(text)
+        conversationCopyFailed = !writeClipboard(text)
     }
 
     private func conversationSegmentFailed(_ segment: (conversationID: UUID, index: Int),
@@ -2651,11 +2653,18 @@ final class AppCoordinator {
 
     private func presentConversationEnd(_ id: UUID) {
         guard let session = conversation, session.id == id else { return }
+        let copyFailed = conversationCopyFailed
         clearConversation()
         switch ConversationPolicy.endPresentation(session.outcome) {
         case .copied(let text):
             lastTranscript = text
             lastTranscriptUncertainty = nil
+            // Try again only after a refusal: the user may have copied something else since.
+            if copyFailed, !writeClipboard(text) {
+                setState(.error(String(localized: "Copy failed — transcript saved in History", comment: "Pill error")))
+                scheduleHide(after: FeedbackTiming.errorHoldSeconds)
+                return
+            }
             showSuccess(.copiedToClipboard)
             // Open where the conversation card left off: a long transcript stays expanded,
             // with the expanded hold, instead of collapsing to its first line.
@@ -2678,6 +2687,7 @@ final class AppCoordinator {
         conversation = nil
         conversationActive = false
         conversationCopiedTranscript = ""
+        conversationCopyFailed = false
     }
 
     // MARK: - Inference isolation
