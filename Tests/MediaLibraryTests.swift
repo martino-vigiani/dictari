@@ -204,7 +204,7 @@ extension MediaLibraryTests {
     func testFlushSavesWaitingText() async throws {
         try await withStalledTranscription(saveInterval: .seconds(3_600)) { archive, library in
             XCTAssertEqual(try self.savedTexts(archive), 1)
-            await library.flush()
+            try await library.flush()
             XCTAssertEqual(try self.savedTexts(archive), 2)
         }
     }
