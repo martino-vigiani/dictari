@@ -317,9 +317,4 @@ final class OrderedSegmentChain {
     func cancelAll() {
         for job in jobs { job.cancel() }
     }
-
-    /// Drop finished references so a long conversation does not accumulate task handles.
-    func pruneFinished() {
-        if pendingCount == 0 { jobs.removeAll() }
-    }
 }

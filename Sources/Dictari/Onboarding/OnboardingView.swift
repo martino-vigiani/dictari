@@ -109,7 +109,7 @@ struct OnboardingView: View {
     // MARK: - Pill geometry per step
 
     /// Every step shows the same object: a slim capsule at roughly the real pill's 8:1
-    /// proportion (`Metrics.pillRecordingSize`, 360×44). Only the scale changes. A wider,
+    /// proportion (360×44). Only the scale changes. A wider,
     /// squatter lozenge would read as a placeholder rather than as the thing the user is
     /// about to live with.
     private func pillSize(for step: OnboardingStepID) -> CGSize {

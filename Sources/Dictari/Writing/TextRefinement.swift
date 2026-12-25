@@ -61,10 +61,6 @@ enum WritingAction: String, CaseIterable, Identifiable, Sendable {
         return task
     }
 
-    /// Retained for callers that do not have source text yet. Production refinement uses the
-    /// source-aware overload below so the model receives an explicit language constraint.
-    var instructions: String { instructions(for: "") }
-
     func instructions(for text: String) -> String {
         let language = WritingLanguageDetector.detect(text)
         return """

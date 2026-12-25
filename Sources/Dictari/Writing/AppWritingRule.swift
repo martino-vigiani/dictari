@@ -46,13 +46,6 @@ extension SettingsData {
 /// Frozen at capture start. Explicit correction works in every app and profile;
 /// ordinary dictation only waits for a revision when its app rule opts in.
 enum DictationRevisionPolicy {
-    static func isConstituentModifier(_ shortcut: Shortcut) -> Bool {
-        // Both left/right hardware modifiers, excluding Control and Caps Lock.
-        [54, 55, 56, 58, 60, 61].contains(shortcut.keyCode)
-            && !shortcut.modifierFlags.isEmpty
-            && Shortcut.revisionDictation.modifierFlags.isSuperset(of: shortcut.modifierFlags)
-    }
-
     static func action(explicitCorrection: Bool, rule: AppWritingRule?) -> WritingAction? {
         if explicitCorrection { return .correct }
         return rule?.mode == .automatic ? rule?.writingAction : nil
