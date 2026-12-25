@@ -64,6 +64,25 @@ final class BackgroundTranscriptionTests: XCTestCase {
         XCTAssertTrue(engine.calls.allSatisfy { $0.samples.count >= BackgroundTranscriptionSession.minimumDecodeSamples })
     }
 
+    // Decoding a 20 s phrase again takes several model windows, all of them after stop.
+    func testQuietTailAfterALongPhraseDoesNotDecodeItAgain() async throws {
+        let engine = RecordingBackgroundEngine()
+        let long = [Float](repeating: 0.1, count: 20 * 16_000) + pause
+        let session = BackgroundTranscriptionSession(engine: engine, language: "it")
+        session.append(long, at: 0)
+        try await engine.waitForCalls(1)
+        let quiet = try await session.finish(samples: long + [Float](repeating: 0.001, count: 2_383))
+        XCTAssertEqual(quiet, "phrase1")
+        XCTAssertEqual(engine.calls.count, 1)
+
+        // Anything louder may be a word, so it is still heard in context.
+        let audible = BackgroundTranscriptionSession(engine: engine, language: "it")
+        audible.append(long, at: 0)
+        try await engine.waitForCalls(2)
+        _ = try await audible.finish(samples: long + [Float](repeating: 0.05, count: 2_383))
+        XCTAssertEqual(engine.calls.last?.samples.count, long.count + 2_383)
+    }
+
     func testEmptyRedecodeOfTheLastPhraseKeepsItsCommittedText() async throws {
         let engine = RecordingBackgroundEngine(mode: .emptyAfterFirst)
         let phrase = speech + pause
