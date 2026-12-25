@@ -23,6 +23,8 @@ final class MediaLibrary {
     @ObservationIgnored private let inferenceTimeout: Duration
     @ObservationIgnored private let saveInterval: Duration
     @ObservationIgnored private var lastSave: ContinuousClock.Instant?
+    @ObservationIgnored private var deferredSave: Task<Void, Never>?
+    @ObservationIgnored private var saving: Task<Void, any Error>?
     @ObservationIgnored private var loadGeneration = UUID()
     @ObservationIgnored var onFinished: (() -> Void)?
 
@@ -214,16 +216,38 @@ final class MediaLibrary {
         guard let index = activeIndex else { return }
         let snapshot = documents[index]
         let archive = archive
-        try await Task.detached(priority: .utility) { try archive.save(snapshot) }.value
+        deferredSave?.cancel()
+        deferredSave = nil
+        // In order: an older snapshot must never land on top of a newer one.
+        let previous = saving
+        let save = Task.detached(priority: .utility) {
+            _ = await previous?.result
+            try archive.save(snapshot)
+        }
+        saving = save
+        try await save.value
         lastSave = .now
     }
 
     /// Each save rewrites the whole document, so saving after every segment of a long meeting
-    /// writes far more than the transcript itself. A crash costs at most `saveInterval` of text,
-    /// never audio: Resume transcribes the segments that have none. The end always saves.
+    /// writes far more than the transcript itself. New text reaches the disk within
+    /// `saveInterval`; a crash before that costs no audio, because Resume transcribes the
+    /// segments without text.
     private func persistIfDue() async throws {
-        if let lastSave, lastSave.duration(to: .now) < saveInterval { return }
-        try await persist()
+        let wait = lastSave.map { saveInterval - $0.duration(to: .now) } ?? .zero
+        guard wait > .zero else { return try await persist() }
+        guard deferredSave == nil else { return }
+        deferredSave = Task { [weak self] in
+            try? await Task.sleep(for: wait)
+            guard !Task.isCancelled else { return }
+            // A failure here comes back at the next save, which reports it.
+            try? await self?.persist()
+        }
+    }
+
+    /// Writes text that is still waiting for its save. Called before the app quits.
+    func flush() async {
+        if deferredSave != nil { try? await persist() }
     }
 
     /// A single inference at a time. Never re-transcribe the growing meeting from the start.
