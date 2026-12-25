@@ -37,8 +37,8 @@ after every rebuild.
 ./scripts/ci-tests.sh
 ```
 
-That is the suite CI runs on every push and pull request: about 660 deterministic tests in 49
-classes, done in a couple of minutes. They download no model, open no microphone and post no
+That is the suite CI runs on every push and pull request: every test class except the few listed in
+the script, about 790 deterministic tests. They download no model, open no microphone and post no
 keyboard events. Run it before you open a pull request.
 
 Everything else runs locally only, because it needs real speech models or a microphone:
@@ -56,7 +56,8 @@ xcodebuild -project Dictari.xcodeproj -scheme Dictari -destination 'platform=mac
 - Tests use real audio, not mocks. `Tests/AudioFixture.swift` makes speech with `/usr/bin/say`.
 - The first run of a transcription test downloads the model, so it is slow.
 - Microphone tests skip themselves when the harness has no permission.
-- A new test class that needs no model or microphone belongs in `scripts/ci-tests.sh`.
+- A new test class runs in CI by default. If it needs a model, a microphone or minutes of real time,
+  add it to `LOCAL_ONLY` in `scripts/ci-tests.sh`.
 
 ## Localization
 

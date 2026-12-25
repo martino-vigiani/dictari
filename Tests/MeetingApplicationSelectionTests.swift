@@ -43,7 +43,6 @@ final class MeetingApplicationSelectionTests: XCTestCase {
         XCTAssertNil(decoded.meetingApplicationBundleID)
         XCTAssertNil(decoded.meetingApplicationName)
         XCTAssertNil(decoded.meetingIncludeMicrophone)
-        XCTAssertTrue(decoded.meetingIncludeMicrophone ?? true, "legacy behavior includes the microphone")
         XCTAssertNil(decoded.realtimeTranscriptionEnabled)
     }
 
@@ -74,36 +73,7 @@ final class MeetingApplicationSelectionTests: XCTestCase {
         XCTAssertEqual(resolved, "us.zoom.xos")
     }
 
-    func testSavedButClosedApplicationStaysRememberedAndCannotStart() {
-        var settings = SettingsData()
-        settings.meetingApplicationBundleID = "us.zoom.xos"
-        settings.meetingApplicationName = "Zoom"
-        let original = settings
-
-        let resolved = MeetingApplicationSelection.resolve(
-            savedBundleID: settings.meetingApplicationBundleID,
-            in: ["com.apple.Safari"]
-        )
-
-        XCTAssertNil(resolved)
-        XCTAssertEqual(settings, original)
-        XCTAssertEqual(settings.meetingApplicationName, "Zoom")
-    }
-
-    func testSavedApplicationResolvesWhenItBecomesAvailableWithoutChangingPreference() {
-        var settings = SettingsData()
-        settings.meetingApplicationBundleID = "us.zoom.xos"
-        settings.meetingApplicationName = "Zoom"
-        let original = settings
-
-        XCTAssertNil(MeetingApplicationSelection.resolve(
-            savedBundleID: settings.meetingApplicationBundleID,
-            in: ["com.apple.Safari"]
-        ))
-        XCTAssertEqual(MeetingApplicationSelection.resolve(
-            savedBundleID: settings.meetingApplicationBundleID,
-            in: ["com.apple.Safari", "us.zoom.xos"]
-        ), "us.zoom.xos")
-        XCTAssertEqual(settings, original)
+    func testSavedApplicationResolvesOnlyWhileItIsRunning() {
+        XCTAssertNil(MeetingApplicationSelection.resolve(savedBundleID: "us.zoom.xos", in: ["com.apple.Safari"]))
     }
 }

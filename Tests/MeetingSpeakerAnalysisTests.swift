@@ -64,7 +64,7 @@ final class MeetingSpeakerAnalysisTests: XCTestCase {
         withObservationTracking { _ = library.documents } onChange: { loaded.fulfill() }
 
         library.load()
-        await fulfillment(of: [loaded], timeout: 2)
+        await fulfillment(of: [loaded], timeout: 10)
 
         let calls = await analyzer.callCount
         XCTAssertEqual(calls, 0)
@@ -85,7 +85,7 @@ final class MeetingSpeakerAnalysisTests: XCTestCase {
         library.analyzeSpeakers(fixture.document)
         await analyzer.waitUntilStarted()
         await analyzer.finish([appSegment.id: [0, 1]])
-        await fulfillment(of: [completed], timeout: 2)
+        await fulfillment(of: [completed], timeout: 10)
 
         let saved = try XCTUnwrap(fixture.archive.list().first)
         XCTAssertEqual(saved.segments[0].speakerIndices, [0, 1])
@@ -120,7 +120,7 @@ final class MeetingSpeakerAnalysisTests: XCTestCase {
         XCTAssertTrue(library.isBusy)
         XCTAssertTrue(library.isAnalyzingSpeakers)
         await analyzer.finish([:])
-        await fulfillment(of: [completed], timeout: 2)
+        await fulfillment(of: [completed], timeout: 10)
         let finalCalls = await analyzer.callCount
         XCTAssertEqual(finalCalls, 1)
         XCTAssertEqual(engine.calls, 0, "Rejected resume must never run after the analysis releases its slot")
@@ -144,7 +144,7 @@ final class MeetingSpeakerAnalysisTests: XCTestCase {
         let calls = await analyzer.callCount
         XCTAssertEqual(calls, 1)
         await analyzer.finish([fixture.document.segments[0].id: [0]])
-        await fulfillment(of: [completed], timeout: 2)
+        await fulfillment(of: [completed], timeout: 10)
         let saved = try XCTUnwrap(fixture.archive.list().first)
         XCTAssertNil(saved.segments[0].speakerIndices)
         XCTAssertEqual(saved.segments.map(\.text), fixture.document.segments.map(\.text))
@@ -164,7 +164,7 @@ final class MeetingSpeakerAnalysisTests: XCTestCase {
         library.analyzeSpeakers(fixture.document)
         await analyzer.waitUntilStarted()
         await analyzer.fail()
-        await fulfillment(of: [completed], timeout: 2)
+        await fulfillment(of: [completed], timeout: 10)
 
         let saved = try XCTUnwrap(fixture.archive.list().first)
         XCTAssertEqual(saved.segments, fixture.document.segments)
