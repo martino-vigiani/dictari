@@ -979,7 +979,7 @@ private struct MediaReadingSheet: View {
                         speakerPanel(document)
                     }
                     ScrollView {
-                        MediaTranscriptPreview(document: document)
+                        MediaTranscriptPreview(document: document, isActive: app.mediaLibrary.activeID == documentID)
                             .padding(Metrics.cardPadding)
                     }
                     .background(
@@ -1047,6 +1047,8 @@ private struct MediaReadingSheet: View {
 /// format (`MediaDocument.transcript`) used by Copy and Export is unchanged.
 private struct MediaTranscriptPreview: View {
     let document: MediaDocument
+    /// The library is still adding text to this document.
+    let isActive: Bool
     @State private var blocks: [Block] = []
     @State private var text = AttributedString()
     @State private var loaded = false
@@ -1077,7 +1079,7 @@ private struct MediaTranscriptPreview: View {
             }
         }
         .monoAnimation(Motion.swap, value: blocks.isEmpty)
-        .task(id: document.segments) {
+        .task(id: refreshKey) {
             let segments = document.segments
             // Both the blocks and the styled string are built off the main actor: for a
             // four-hour recording the AttributedString alone is thousands of styled runs.
@@ -1090,6 +1092,20 @@ private struct MediaTranscriptPreview: View {
             blocks = value
             loaded = true
         }
+    }
+
+    private struct RefreshKey: Equatable {
+        var step = 0
+        var segments: [MediaSegment]?
+    }
+
+    /// Every refresh lays out the whole transcript on the main thread: at two hours that is about
+    /// 0.4 s of CPU per segment. While text is still arriving, a long transcript refreshes every
+    /// few segments, never more than 12 (a minute of meeting). The end always shows everything.
+    private var refreshKey: RefreshKey {
+        guard isActive else { return RefreshKey(segments: document.segments) }
+        let done = document.segments.count { $0.text != nil }
+        return RefreshKey(step: done / min(12, 1 + done / 50))
     }
 
     /// Any segment still without text means work is pending for this document.
