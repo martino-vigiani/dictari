@@ -227,6 +227,10 @@ final class MediaLibrary {
                     try await persist()
                     continue
                 }
+                // Parakeet refuses anything under 300 ms, and the end of a file or of a meeting is
+                // often shorter. An error here would stop the whole document, on every Resume.
+                let shortfall = BackgroundTranscriptionSession.minimumDecodeSamples - samples.count
+                let audio = shortfall > 0 ? samples + [Float](repeating: 0, count: shortfall) : samples
                 do {
                     let token = UUID()
                     pendingOperations.insert(token)
@@ -237,7 +241,7 @@ final class MediaLibrary {
                             if self.worker == nil && self.pendingOperations.isEmpty && self.isBusy { self.finish() }
                         }
                     }) {
-                        try await engine.transcribe(samples: samples, language: document.language)
+                        try await engine.transcribe(samples: audio, language: document.language)
                     }
                     try Task.checkCancellation()
                     documents[index].segments[next].text = corrector.correct(text).trimmingCharacters(in: .whitespacesAndNewlines)
