@@ -6,6 +6,26 @@ on:
   pull_request:
 
 jobs:
+  # Shell and Python checks of the release and signing scripts. No Xcode needed, so they run on
+  # Linux and report in seconds.
+  scripts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install xmllint
+        run: command -v xmllint || { sudo apt-get update -q && sudo apt-get install -yq libxml2-utils; }
+
+      - name: Signing identity checks
+        run: bash scripts/tests/signing-identity-tests.sh
+
+      - name: Publisher safety checks
+        run: bash scripts/tests/publish-update-tests.sh
+
+      - name: ASR scorer
+        run: python3 -m unittest -v test_score_asr
+        working-directory: scripts/benchmarks
+
   build:
     # Dictari needs the macOS 26 SDK (Xcode 26). This only works on a runner that
     # has it; if the label is not available yet, use a self-hosted macOS 26 runner.

@@ -16,8 +16,9 @@ hardcoded="$(grep -rnE 'Developer ID Application: [A-Za-z]+ [A-Za-z]+ \([A-Z0-9]
   | grep -v 'TEAMID' || true)"
 [[ -z "$hardcoded" ]] \
   || fail "a script or doc under scripts/ hard-codes a personal identity or home directory: $hardcoded"
-grep -Fq 'SIGN_ID="${DICTARI_SIGN_IDENTITY:-}"' "$PROJECT_DIR/scripts/build-run.sh" \
-  || fail "build-run.sh does not read the signing identity from DICTARI_SIGN_IDENTITY"
+grep -Fq 'SIGN_ID="${DICTARI_SIGN_IDENTITY:-$(local_setting DICTARI_SIGN_IDENTITY)}"' \
+  "$PROJECT_DIR/scripts/build-run.sh" \
+  || fail "build-run.sh does not read DICTARI_SIGN_IDENTITY from the environment, then Local.xcconfig"
 grep -Fq 'SIGN_ID="-"' "$PROJECT_DIR/scripts/build-run.sh" \
   || fail "build-run.sh no longer falls back to an ad-hoc signature"
 grep -Fq 'DICTARI_SIGN_IDENTITY' "$PROJECT_DIR/scripts/release.sh" \
