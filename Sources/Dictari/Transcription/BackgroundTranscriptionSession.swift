@@ -8,8 +8,11 @@ final class BackgroundTranscriptionSession: @unchecked Sendable {
     struct Tuning: Sendable {
         var minimumSeconds: Double = 3
         var silenceSeconds: Double = 0.45
-        var maximumSeconds: Double = 15
-        var queuedChunks: Int = 256
+        /// Longest stretch without a pause that is still decoded in the background, at the first
+        /// pause that follows. It bounds the buffer (4 MB); beyond it the rest waits for stop.
+        var maximumSeconds: Double = 60
+        /// 20 s of audio: what may pile up while a long phrase is being decoded.
+        var queuedChunks: Int = 1_024
     }
 
     private struct State {
@@ -24,6 +27,8 @@ final class BackgroundTranscriptionSession: @unchecked Sendable {
     /// FluidAudio's `ASRConstants.minimumRequiredSamples` at 16 kHz (300 ms). Kept as a
     /// constant so this engine-agnostic session does not import FluidAudio.
     static let minimumDecodeSamples = 4_800
+    /// One Parakeet window. Up to here, decoding the last phrase again costs a single pass.
+    private static let longPhraseSamples = 15 * 16_000
 
     private let state = OSAllocatedUnfairLock(initialState: State())
     private let input: AsyncStream<[Float]>.Continuation
@@ -170,7 +175,14 @@ final class BackgroundTranscriptionSession: @unchecked Sendable {
                 // phrase + 149 ms of room noise). Padding the slice is not the answer: alone,
                 // that noise decodes as "Yeah.". Re-decode the last phrase with it instead, so
                 // the model hears it in context exactly as the batch path would.
-                if samples.count - start < Self.minimumDecodeSamples, let last = phraseStarts.popLast() {
+                if samples.count - start < Self.minimumDecodeSamples, let last = phraseStarts.last {
+                    // A long phrase takes several model windows, and stop would wait for all of
+                    // them again just to hear room noise that already counted as a pause.
+                    if start - last > Self.longPhraseSamples, 
+                       BackgroundPhraseSegmenter.isQuiet(samples[start...], after: samples[last..<start]) {
+                        return TranscriptionOutput.joined(phrases)
+                    }
+                    phraseStarts.removeLast()
                     replaced = phrases.removeLast()
                     start = last
                 }
@@ -201,7 +213,25 @@ struct BackgroundPhraseSegmenter {
         minimumSamples = max(160, Int(tuning.minimumSeconds * 16_000))
         silenceSamples = max(160, Int(tuning.silenceSeconds * 16_000))
         maximumSamples = max(minimumSamples + silenceSamples, Int(tuning.maximumSeconds * 16_000))
-        samples.reserveCapacity(maximumSamples)
+        samples.reserveCapacity(Self.typicalSamples)
+    }
+
+    private static let typicalSamples = 15 * 16_000
+
+    private static func quietThreshold(peakRMS: Float) -> Float {
+        max(0.0001, min(0.0015, peakRMS * 0.04))
+    }
+
+    /// Whether every 10 ms of `tail` would have counted as a pause inside `phrase`.
+    static func isQuiet(_ tail: ArraySlice<Float>, after phrase: ArraySlice<Float>) -> Bool {
+        peakRMS(tail) <= quietThreshold(peakRMS: peakRMS(phrase))
+    }
+
+    private static func peakRMS(_ samples: ArraySlice<Float>) -> Float {
+        stride(from: samples.startIndex, to: samples.endIndex, by: 160).reduce(0) { peak, start in
+            let frame = samples[start..<min(start + 160, samples.endIndex)]
+            return max(peak, (frame.reduce(0) { $0 + $1 * $1 } / Float(frame.count)).squareRoot())
+        }
     }
 
     mutating func append(_ input: [Float]) -> [[Float]] {
@@ -226,7 +256,7 @@ struct BackgroundPhraseSegmenter {
             // Only a sustained, very quiet interval can close a phrase. Relative threshold
             // retains soft consonants; the absolute cap avoids treating quiet words as pauses
             // after a loud syllable. Background noise simply keeps the batch fallback active.
-            let quietThreshold = max(0.0001, min(0.0015, peakRMS * 0.04))
+            let quietThreshold = Self.quietThreshold(peakRMS: peakRMS)
             if rms > quietThreshold {
                 sawSpeech = true
                 quietCount = 0
@@ -236,7 +266,7 @@ struct BackgroundPhraseSegmenter {
             if samples.count >= minimumSamples, quietCount >= silenceSamples {
                 complete.append(samples)
                 samples = []
-                samples.reserveCapacity(maximumSamples)
+                samples.reserveCapacity(Self.typicalSamples)
                 peakRMS = 0
                 quietCount = 0
                 sawSpeech = false
