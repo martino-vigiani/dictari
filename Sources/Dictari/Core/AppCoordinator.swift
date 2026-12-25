@@ -764,16 +764,8 @@ final class AppCoordinator {
 
         let operationID = UUID()
         let previousModelState = modelState
-        let wasDownloaded = ModelFiles.cachedStatus(desc).downloaded
+        let (wasDownloaded, bytesBefore) = ModelFiles.cachedStatus(desc)
         let wasActive = settings.data.activeModelID == desc.id
-
-        // An interrupted WhisperKit download can leave an apparently present but unusable
-        // `.mlmodelc` directory. Clear only known-incomplete files before the retry; a complete
-        // active model is never touched here.
-        if !wasDownloaded, ModelFiles.hasIncompleteFiles(desc) {
-            ModelFiles.delete(desc)
-            ModelFiles.invalidateStatusCache()
-        }
 
         let candidate = Self.makeEngine(for: desc)
         let purpose: ModelPreparationPurpose = activateOnSuccess ? .activate : .download
@@ -792,7 +784,7 @@ final class AppCoordinator {
                 desc,
                 candidate: candidate,
                 activateOnSuccess: activateOnSuccess,
-                wasDownloaded: wasDownloaded,
+                hadFiles: bytesBefore > 0,
                 wasActive: wasActive,
                 previousModelState: previousModelState,
                 purpose: purpose,
@@ -808,7 +800,7 @@ final class AppCoordinator {
         _ desc: ModelDescriptor,
         candidate: any TranscriptionEngine,
         activateOnSuccess: Bool,
-        wasDownloaded: Bool,
+        hadFiles: Bool,
         wasActive: Bool,
         previousModelState: ModelState,
         purpose: ModelPreparationPurpose,
@@ -860,10 +852,7 @@ final class AppCoordinator {
                 || ModelDownloadFailure.isCancellation(error)
             let failure = ModelDownloadFailure(model: desc, purpose: purpose, error: error)
 
-            // A new/partial download never survives failure or cancellation. A complete model
-            // is preserved unless the failure positively identifies corrupt files, in which
-            // case keeping it would make every Retry fail at the same point.
-            if !wasDownloaded || (!cancelled && failure.kind == .corruptFiles) {
+            if failure.discardsFiles(hadFiles: hadFiles, cancelled: cancelled) {
                 ModelFiles.delete(desc)
             }
             ModelFiles.invalidateStatusCache()

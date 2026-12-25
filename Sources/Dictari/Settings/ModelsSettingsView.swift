@@ -55,6 +55,13 @@ private struct ModelRow: View {
     }
     private var downloaded: Bool { _ = rev; return ModelFiles.cachedStatus(model).downloaded }
 
+    /// What an interrupted download left behind, kept so that Retry continues it.
+    private var hasLeftovers: Bool {
+        _ = rev
+        let status = ModelFiles.cachedStatus(model)
+        return !isActive && !status.downloaded && status.bytes > 0
+    }
+
     private var sizeText: String {
         _ = rev
         let status = ModelFiles.cachedStatus(model)
@@ -166,12 +173,15 @@ private struct ModelRow: View {
                 .font(Typo.secondary)
                 .foregroundStyle(Mono.secondaryText)
         } else if let failure {
-            Button {
-                startPreparation(failure.purpose)
-            } label: {
-                Label("Retry", systemImage: "arrow.clockwise")
+            HStack(spacing: 4) {
+                Button {
+                    startPreparation(failure.purpose)
+                } label: {
+                    Label("Retry", systemImage: "arrow.clockwise")
+                }
+                .buttonStyle(MonoActionButtonStyle(.primary, size: .small))
+                if hasLeftovers { deleteButton }
             }
-            .buttonStyle(MonoActionButtonStyle(.primary, size: .small))
         } else if isActive {
             if !downloaded || activeLoadFailure != nil {
                 Button {
@@ -192,24 +202,31 @@ private struct ModelRow: View {
                 }
                 .buttonStyle(MonoActionButtonStyle(.secondary, size: .small))
                 .accessibilityLabel("Use \(model.displayName)")
-                Button("Delete model", systemImage: "trash") {
-                    app.deleteModel(model)
-                    ModelFiles.invalidateStatusCache()
-                    rev += 1
-                }
-                .buttonStyle(MonoGlyphButtonStyle(side: 22))
-                .help("Delete the downloaded files")
+                deleteButton
             }
             .disabled(anotherModelIsBusy)
         } else {
-            Button {
-                startPreparation(.download)
-            } label: {
-                Label("Download", systemImage: "arrow.down")
+            HStack(spacing: 4) {
+                Button {
+                    startPreparation(.download)
+                } label: {
+                    Label("Download", systemImage: "arrow.down")
+                }
+                .buttonStyle(MonoActionButtonStyle(.secondary, size: .small))
+                if hasLeftovers { deleteButton }
             }
-            .buttonStyle(MonoActionButtonStyle(.secondary, size: .small))
             .disabled(anotherModelIsBusy)
         }
+    }
+
+    private var deleteButton: some View {
+        Button("Delete model", systemImage: "trash") {
+            app.deleteModel(model)
+            ModelFiles.invalidateStatusCache()
+            rev += 1
+        }
+        .buttonStyle(MonoGlyphButtonStyle(side: 22))
+        .help("Delete the downloaded files")
     }
 
     private func startPreparation(_ purpose: ModelPreparationPurpose) {
