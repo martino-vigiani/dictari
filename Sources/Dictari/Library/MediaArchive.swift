@@ -132,7 +132,7 @@ struct MediaArchive: Sendable {
         let folder = directory(document.id)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.outputFormatting = [.sortedKeys]
         try encoder.encode(document).write(to: folder.appendingPathComponent("document.json"), options: .atomic)
     }
     func list() throws -> [MediaDocument] {
@@ -163,6 +163,9 @@ struct MediaArchive: Sendable {
         var result = document
         let known = Set(result.segments.map(\.id))
         for file in try FileManager.default.contentsOfDirectory(at: directory(document.id), includingPropertiesForKeys: nil) where file.pathExtension == "json" && file.lastPathComponent != "document.json" {
+            // The file name is the segment id: every segment already in the document is skipped
+            // without opening its file, at launch as well.
+            if let id = UUID(uuidString: file.deletingPathExtension().lastPathComponent), known.contains(id) { continue }
             guard let data = try? Data(contentsOf: file), var segment = try? JSONDecoder().decode(MediaSegment.self, from: data),
                   !known.contains(segment.id) else { continue }
             if segment.duration == 0,

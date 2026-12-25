@@ -158,3 +158,132 @@ private final class MinimumLengthTestEngine: TranscriptionEngine {
         return "Heard"
     }
 }
+
+extension MediaLibraryTests {
+    // The document is rewritten whole on every save, so a long meeting must not save it after
+    // every segment.
+    func testTranscriptIsSavedOnAnIntervalAndAlwaysAtTheEnd() async throws {
+        let (archive, document) = try archiveWithSegments(4)
+        defer { try? FileManager.default.removeItem(at: archive.root) }
+        let library = MediaLibrary(archive: archive, saveInterval: .seconds(3_600))
+        let engine = SavedTextProbeEngine(archive: archive)
+
+        library.resume(document, engine: engine, corrector: VocabularyCorrector(terms: []))
+        for _ in 0..<1_000 where library.isBusy { try await Task.sleep(for: .milliseconds(10)) }
+
+        // Texts on disk when each call starts: the first result is saved at once, the others wait.
+        XCTAssertEqual(engine.savedTexts, [0, 1, 1, 1])
+        let saved = try archive.list()[0]
+        XCTAssertEqual(saved.status, "Completed")
+        XCTAssertEqual(saved.segments.compactMap(\.text), ["Text 1", "Text 2", "Text 3", "Text 4"])
+    }
+
+    func testStoppingSavesTheTextNotYetWritten() async throws {
+        let (archive, document) = try archiveWithSegments(4)
+        defer { try? FileManager.default.removeItem(at: archive.root) }
+        let library = MediaLibrary(archive: archive, saveInterval: .seconds(3_600))
+        let engine = SavedTextProbeEngine(archive: archive)
+        engine.onCall = { [weak library] call in if call == 4 { library?.cancel() } }
+
+        library.resume(document, engine: engine, corrector: VocabularyCorrector(terms: []))
+        for _ in 0..<1_000 where library.isBusy { try await Task.sleep(for: .milliseconds(10)) }
+
+        let saved = try archive.list()[0]
+        XCTAssertTrue(saved.status.contains("Interrupted"))
+        XCTAssertEqual(saved.segments.compactMap(\.text), ["Text 1", "Text 2", "Text 3"])
+    }
+
+    // During a silent stretch of a meeting no further segment comes along to trigger the save.
+    func testTextIsSavedWithinTheIntervalEvenWhenNothingElseHappens() async throws {
+        try await withStalledTranscription(saveInterval: .milliseconds(200)) { archive, _ in
+            for _ in 0..<1_000 where try self.savedTexts(archive) < 2 { try await Task.sleep(for: .milliseconds(10)) }
+            XCTAssertEqual(try self.savedTexts(archive), 2)
+        }
+    }
+
+    func testFlushSavesWaitingText() async throws {
+        try await withStalledTranscription(saveInterval: .seconds(3_600)) { archive, library in
+            XCTAssertEqual(try self.savedTexts(archive), 1)
+            try await library.flush()
+            XCTAssertEqual(try self.savedTexts(archive), 2)
+        }
+    }
+
+    func testFlushTriesAgainAfterAFailedSave() async throws {
+        try await withStalledTranscription(saveInterval: .seconds(3_600)) { archive, library in
+            let folder = try XCTUnwrap(FileManager.default.contentsOfDirectory(at: archive.root, includingPropertiesForKeys: nil).first)
+            try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path)
+            do { try await library.flush(); XCTFail("the folder is read-only") } catch { }
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+            XCTAssertEqual(try self.savedTexts(archive), 1)
+            try await library.flush()
+            XCTAssertEqual(try self.savedTexts(archive), 2)
+        }
+    }
+
+    private func savedTexts(_ archive: MediaArchive) throws -> Int {
+        try archive.list()[0].segments.compactMap(\.text).count
+    }
+
+    /// Runs `body` while the third of three segments is being transcribed.
+    private func withStalledTranscription(
+        saveInterval: Duration, _ body: (MediaArchive, MediaLibrary) async throws -> Void
+    ) async throws {
+        let (archive, document) = try archiveWithSegments(3)
+        defer { try? FileManager.default.removeItem(at: archive.root) }
+        let library = MediaLibrary(archive: archive, saveInterval: saveInterval)
+        let engine = StallingTestEngine(stallAt: 3)
+        library.resume(document, engine: engine, corrector: VocabularyCorrector(terms: []))
+        for _ in 0..<1_000 where engine.stalled == nil { try await Task.sleep(for: .milliseconds(10)) }
+        try await body(archive, library)
+        engine.stalled?.resume(returning: "Last")
+        engine.stalled = nil
+        for _ in 0..<1_000 where library.isBusy { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(try savedTexts(archive), 3)
+        XCTAssertEqual(try archive.list()[0].status, "Completed")
+    }
+
+    private func archiveWithSegments(_ count: Int) throws -> (MediaArchive, MediaDocument) {
+        let archive = MediaArchive(root: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        var document = MediaDocument(title: "Long meeting", language: "en")
+        try archive.save(document)
+        for index in 0..<count {
+            let segment = MediaSegment(start: Double(index), duration: 0.5, source: "File")
+            try archive.write([Float](repeating: 0.1, count: 8_000), segment: segment, documentID: document.id)
+            document.segments.append(segment)
+        }
+        try archive.save(document)
+        return (archive, document)
+    }
+}
+
+/// Records how many segment texts are on disk each time a segment is transcribed.
+@MainActor
+private final class SavedTextProbeEngine: TranscriptionEngine {
+    let archive: MediaArchive
+    var savedTexts: [Int] = []
+    var onCall: ((Int) -> Void)?
+    init(archive: MediaArchive) { self.archive = archive }
+    func warmUp(progress: @escaping @Sendable (Double) -> Void) async throws { }
+    func currentModelName() async -> String { "Probe" }
+    func transcribe(samples: [Float], language: String) async throws -> String {
+        savedTexts.append(try archive.list()[0].segments.compactMap(\.text).count)
+        onCall?(savedTexts.count)
+        return "Text \(savedTexts.count)"
+    }
+}
+
+@MainActor
+private final class StallingTestEngine: TranscriptionEngine {
+    private let stallAt: Int
+    private var calls = 0
+    var stalled: CheckedContinuation<String, Never>?
+    init(stallAt: Int) { self.stallAt = stallAt }
+    func warmUp(progress: @escaping @Sendable (Double) -> Void) async throws { }
+    func currentModelName() async -> String { "Stalling" }
+    func transcribe(samples: [Float], language: String) async throws -> String {
+        calls += 1
+        guard calls == stallAt else { return "Text \(calls)" }
+        return await withCheckedContinuation { stalled = $0 }
+    }
+}

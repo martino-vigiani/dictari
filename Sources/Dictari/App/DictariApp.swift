@@ -171,6 +171,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             // Transcribe and record an in-flight dictation before the history flush below.
             await coordinator.finishDictationForTermination()
             do {
+                try await coordinator.mediaLibrary.flush()
                 try await flushUserDataUntilStable(
                     settings: coordinator.settings,
                     history: coordinator.history
