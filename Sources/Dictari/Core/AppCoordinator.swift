@@ -2118,11 +2118,10 @@ final class AppCoordinator {
 
     // MARK: - Helpers
 
-    /// The pasteboard writer is infallible at this boundary. Callers still branch on the result
-    /// (and keep recovery data when it is false) so a rejected write is never shown as success.
+    /// Callers branch on the result (and keep recovery data when it is false) so a rejected write
+    /// is never shown as success.
     private func writeClipboard(_ text: String) -> Bool {
         injector.copyToClipboard(text)
-        return true
     }
 
     /// Close one generation-owned Return window without submitting. Calling this from a stale

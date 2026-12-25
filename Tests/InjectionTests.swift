@@ -245,6 +245,35 @@ final class InjectionTests: XCTestCase {
         XCTAssertEqual(board.string(forType: .string), "trascrizione consegnata")
     }
 
+    // Regression: a second dictation within the restore delay (0.5 to 1.5 s) saved the first
+    // transcript as if it were the user's clipboard and put that back.
+    func testASecondDeliveryBeforeTheRestoreKeepsTheUsersClipboard() async throws {
+        board.setString("clipboard prima della dettatura", forType: .string)
+        let first = try XCTUnwrap(injector.borrowClipboard(for: "prima frase"))
+        let second = try XCTUnwrap(injector.borrowClipboard(for: "seconda frase"))
+
+        await restore(first)
+        XCTAssertEqual(board.string(forType: .string), "seconda frase")
+        await restore(second)
+        XCTAssertEqual(board.string(forType: .string), "clipboard prima della dettatura")
+    }
+
+    func testACopyMadeBetweenTwoDeliveriesIsTheOneRestored() async throws {
+        board.setString("clipboard prima della dettatura", forType: .string)
+        _ = try XCTUnwrap(injector.borrowClipboard(for: "prima frase"))
+        injector.copyToClipboard("copiato dall'utente")
+        let second = try XCTUnwrap(injector.borrowClipboard(for: "seconda frase"))
+
+        await restore(second)
+        XCTAssertEqual(board.string(forType: .string), "copiato dall'utente")
+    }
+
+    private func restore(_ borrowed: TextInjector.BorrowedClipboard) async {
+        await injector.restorePasteboardAfterVerification(
+            borrowed.snapshot, outcome: .confirmed, ownership: borrowed.ownership
+        )
+    }
+
     // MARK: - Injection results that don't need a UI session
 
     func testInjectingWhitespaceOnlyTextIsAClipboardNoOp() async {
