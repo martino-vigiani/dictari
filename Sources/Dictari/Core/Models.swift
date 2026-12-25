@@ -338,9 +338,9 @@ struct ModelDownloadFailure: Equatable, Sendable {
     }
 
     /// After a network failure the partial download stays, so Retry continues it. Cancelling, a
-    /// full disk or any other failure removes what this attempt downloaded. Files that were there
-    /// before go only when they are known to be damaged: keeping those would make every Retry
-    /// fail at the same point.
+    /// full disk or any other failure removes it. When files were there before the attempt, nothing
+    /// is removed unless they are known to be damaged: keeping those would make every Retry fail at
+    /// the same point.
     func discardsFiles(hadFiles: Bool, cancelled: Bool) -> Bool {
         if !cancelled, kind == .corruptFiles { return true }
         return !hadFiles && (cancelled || kind != .network)
@@ -379,19 +379,12 @@ struct ModelDownloadFailure: Equatable, Sendable {
             return .insufficientDiskSpace
         }
 
-        let corruptURLCodes: Set<Int> = [
-            NSURLErrorCannotDecodeRawData,
-            NSURLErrorCannotDecodeContentData,
-            NSURLErrorCannotParseResponse,
-        ]
-        if errors.contains(where: {
-            ($0.domain == NSCocoaErrorDomain && $0.code == NSFileReadCorruptFileError)
-                || ($0.domain == NSURLErrorDomain && corruptURLCodes.contains($0.code))
-        }) {
+        if errors.contains(where: { $0.domain == NSCocoaErrorDomain && $0.code == NSFileReadCorruptFileError }) {
             return .corruptFiles
         }
 
-        // A server error or a captive portal's certificate is as temporary as a dropped connection.
+        // A server error, a captive portal's certificate or a garbled response is as temporary as
+        // a dropped connection. Damaged bytes are caught by size and SHA-256, not here.
         if errors.contains(where: { $0.domain == NSURLErrorDomain }) {
             return .network
         }

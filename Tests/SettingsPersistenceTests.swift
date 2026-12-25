@@ -536,8 +536,10 @@ final class ModelDownloadFailureTests: XCTestCase {
         XCTAssertFalse(network.discardsFiles(hadFiles: true, cancelled: true))
 
         // A 429 or 503 on Retry must not throw away what the first attempt downloaded.
-        let server = ModelDownloadFailure(model: model, error: URLError(.badServerResponse))
-        XCTAssertFalse(server.discardsFiles(hadFiles: false, cancelled: false))
+        for code in [URLError.badServerResponse, .cannotParseResponse, .serverCertificateUntrusted] {
+            let server = ModelDownloadFailure(model: model, error: URLError(code))
+            XCTAssertFalse(server.discardsFiles(hadFiles: false, cancelled: false), "\(code)")
+        }
 
         let diskFull = ModelDownloadFailure(model: model, error: CocoaError(.fileWriteOutOfSpace))
         XCTAssertTrue(diskFull.discardsFiles(hadFiles: false, cancelled: false))
