@@ -254,6 +254,8 @@ final class AppCoordinator {
     /// A conversation's words that could not be pasted, in speaking order. It fills the
     /// listening pill's transcript card and is exactly what that card's Copy button copies.
     private(set) var conversationCopiedTranscript = ""
+    /// The pasteboard's change count when it refused the last copy; nil when the copy worked.
+    private var conversationCopyRefusedAt: Int?
     /// How the listening pill is drawn during a conversation (see `ConversationPolicy`).
     var conversationPillLayout: ConversationPillLayout {
         ConversationPolicy.pillLayout(state: state, conversationActive: conversationActive,
@@ -2084,11 +2086,9 @@ final class AppCoordinator {
 
     // MARK: - Helpers
 
-    /// The pasteboard writer is infallible at this boundary. Callers still branch on the result
-    /// (and keep recovery data when it is false) so a rejected write is never shown as success.
+    /// False when the pasteboard rejected the text: the caller must not lose it.
     private func writeClipboard(_ text: String) -> Bool {
         injector.copyToClipboard(text)
-        return true
     }
 
     /// Close one generation-owned Return window without submitting. Calling this from a stale
@@ -2311,7 +2311,11 @@ final class AppCoordinator {
     /// The conversation card's Copy: the whole conversation's unpasted text, not one segment.
     func copyConversationTranscript() {
         guard conversationActive, !conversationCopiedTranscript.isEmpty else { return }
-        _ = writeClipboard(conversationCopiedTranscript)
+        copyConversation(conversationCopiedTranscript)
+    }
+
+    private func copyConversation(_ text: String) {
+        conversationCopyRefusedAt = writeClipboard(text) ? nil : injector.pasteboard.changeCount
     }
 
     func toggleTranscriptExpansion() {
@@ -2558,8 +2562,12 @@ final class AppCoordinator {
             }
             lastTranscript = text
             lastTranscriptUncertainty = nil
-            _ = writeClipboard(text)
             pill.show()
+            guard writeClipboard(text) else {
+                setState(.error(String(localized: "Copy failed — transcript saved in History", comment: "Pill error")))
+                scheduleHide(after: FeedbackTiming.errorHoldSeconds)
+                return
+            }
             showSuccess(.copiedToClipboard)
             return
         }
@@ -2577,7 +2585,7 @@ final class AppCoordinator {
         conversationCopiedTranscript = text
         lastTranscript = text
         lastTranscriptUncertainty = nil
-        _ = writeClipboard(text)
+        copyConversation(text)
     }
 
     private func conversationSegmentFailed(_ segment: (conversationID: UUID, index: Int),
@@ -2602,11 +2610,19 @@ final class AppCoordinator {
 
     private func presentConversationEnd(_ id: UUID) {
         guard let session = conversation, session.id == id else { return }
+        let copyRefusedAt = conversationCopyRefusedAt
         clearConversation()
         switch ConversationPolicy.endPresentation(session.outcome) {
         case .copied(let text):
             lastTranscript = text
             lastTranscriptUncertainty = nil
+            // Try once more, unless the user has copied something else since.
+            if let copyRefusedAt,
+               injector.pasteboard.changeCount != copyRefusedAt || !writeClipboard(text) {
+                setState(.error(String(localized: "Copy failed — transcript saved in History", comment: "Pill error")))
+                scheduleHide(after: FeedbackTiming.errorHoldSeconds)
+                return
+            }
             showSuccess(.copiedToClipboard)
             // Open where the conversation card left off: a long transcript stays expanded,
             // with the expanded hold, instead of collapsing to its first line.
@@ -2629,6 +2645,7 @@ final class AppCoordinator {
         conversation = nil
         conversationActive = false
         conversationCopiedTranscript = ""
+        conversationCopyRefusedAt = nil
     }
 
     // MARK: - Inference isolation
