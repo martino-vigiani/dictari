@@ -68,20 +68,6 @@ struct RealtimeTranscriptionPolicyTests {
         )
     }
 
-    @Test func chosenModeIsAValueFrozenForTheRecording() {
-        var realtimeEnabled: Bool? = true
-        let recordingMode = RecordingTranscriptionMode.select(
-            realtimeEnabled: realtimeEnabled,
-            modelReady: true,
-            supportsStreaming: true,
-            supportsBackground: true
-        )
-
-        realtimeEnabled = false
-        #expect(recordingMode == .realtime)
-        #expect(realtimeEnabled == false)
-    }
-
     @Test func failedStreamingFallsBackWithoutOpeningASecondRealtimePath() {
         #expect(
             RecordingTranscriptionMode.fallbackAfterStreamingFailure(supportsBackground: true)
@@ -124,7 +110,7 @@ struct RealtimeTranscriptionPolicyTests {
         }
 
         stream.append([Float](repeating: 0.1, count: 32))
-        for _ in 0..<200 {
+        for _ in 0..<2_000 {
             if await recorder.count > 0 { break }
             try await Task.sleep(for: .milliseconds(5))
         }

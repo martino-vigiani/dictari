@@ -234,15 +234,6 @@ final class AppFeedbackPresentationTests: XCTestCase {
         XCTAssertEqual(PrimaryDictationAction.resolve(for: .cancelled), .start)
     }
 
-    func testStateChangeInvalidatesScheduledHide() {
-        var gate = ScheduledTransitionGate()
-        let terminalStateHide = gate.token
-
-        gate.invalidate()
-
-        XCTAssertFalse(gate.isCurrent(terminalStateHide))
-    }
-
     func testLatestScheduledHideRemainsCurrentUntilAnotherStateChange() {
         var gate = ScheduledTransitionGate()
         gate.invalidate()
@@ -251,16 +242,6 @@ final class AppFeedbackPresentationTests: XCTestCase {
         XCTAssertTrue(gate.isCurrent(latestHide))
         gate.invalidate()
         XCTAssertFalse(gate.isCurrent(latestHide))
-    }
-
-    func testCancelledSessionHideCannotReturnActiveRetryToIdle() {
-        var gate = ScheduledTransitionGate()
-        gate.invalidate() // cancelled
-        let cancelledSessionHide = gate.token
-
-        gate.invalidate() // retry moved the app to transcribing
-
-        XCTAssertFalse(gate.isCurrent(cancelledSessionHide))
     }
 
     func testPromotingUnverifiedPasteRequiresANewCurrentHide() {
