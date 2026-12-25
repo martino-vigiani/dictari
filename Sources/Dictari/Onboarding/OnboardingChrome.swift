@@ -26,13 +26,13 @@ enum OnboardingLayout {
     // MARK: Pill
 
     /// The hero on the welcome step. Larger than life — it is the only object on that screen —
-    /// but the same slim capsule as `Metrics.pillRecordingSize` (360×44), never a slab.
+    /// but the same slim capsule as the recording pill (360×44), never a slab.
     // Larger than the real 360×44 pill because it is the hero, but only just: at 420 pt it
     // took up nearly 60% of the window's width and read as a black slab rather than as the
     // object the user is about to live with.
     static let heroPill = CGSize(width: 344, height: 48)
     /// The small mark the pill shrinks to while the user grants permissions and picks a model.
-    /// Proportioned off `Metrics.pillIdleSize` (120×28) for the same reason.
+    /// Proportioned off the idle pill (120×28) for the same reason.
     static let markPill = CGSize(width: 112, height: 26)
     /// Welcome step: distance from the top of the stage to the top of the hero pill, and the
     /// air between the pill and the title under it. The pill anchor is derived from these, so

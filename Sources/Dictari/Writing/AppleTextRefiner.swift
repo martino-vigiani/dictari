@@ -4,10 +4,6 @@ import FoundationModels
 @MainActor
 struct AppleTextRefiner: TextRefiner {
     var unavailableReason: String? {
-        guard #available(macOS 26.0, *) else {
-            return String(localized: "Apple Intelligence requires macOS 26 or later. Normal dictation remains available.",
-                          comment: "Writing unavailable reason")
-        }
         switch SystemLanguageModel.default.availability {
         case .available: return nil
         case .unavailable(.deviceNotEligible):
@@ -35,9 +31,6 @@ struct AppleTextRefiner: TextRefiner {
     ) async throws -> String {
         try TextRefinement.validate(text)
         if let unavailableReason { throw WritingError.unavailable(unavailableReason) }
-        guard #available(macOS 26.0, *) else {
-            throw WritingError.unavailable(String(localized: "Requires macOS 26 or later.", comment: "Writing unavailable reason"))
-        }
         try Task.checkCancellation()
         // Explicit on-device model, fresh context for every revision; no tools or cloud fallback.
         let session = LanguageModelSession(

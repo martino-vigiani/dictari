@@ -177,102 +177,98 @@ struct MediaLibraryView: View {
 
     private var meetingCard: some View {
         SettingsCard(title: "New meeting") {
-            if #available(macOS 15.0, *) {
-                MediaCardHeader(
-                    systemImage: "person.2.wave.2",
-                    title: "Transcribe a meeting",
-                    message: "Choose the call app. Recording starts when you press Start meeting."
-                )
-                SettingsCardDivider()
-                Button(action: loadApplications) {
+            MediaCardHeader(
+                systemImage: "person.2.wave.2",
+                title: "Transcribe a meeting",
+                message: "Choose the call app. Recording starts when you press Start meeting."
+            )
+            SettingsCardDivider()
+            Button(action: loadApplications) {
+                HStack(spacing: 12) {
+                    Group {
+                        if let selectedApplicationIcon {
+                            Image(nsImage: selectedApplicationIcon).resizable().interpolation(.high)
+                                .scaledToFit()
+                        } else {
+                            Image(systemName: "app.dashed").font(.system(size: 20, weight: .light))
+                                .foregroundStyle(Mono.tertiaryText)
+                        }
+                    }
+                    .frame(width: 30, height: 30)
+                    .transition(.opacity)
+                    .id(savedApplicationID)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(meetingApplicationTitle).font(Typo.body)
+                            .contentTransition(.opacity)
+                        Text(meetingApplicationSubtitle)
+                            .font(Typo.secondary).foregroundStyle(Mono.secondaryText)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .contentTransition(.opacity)
+                    }
+                    Spacer(minLength: 8)
+                    ZStack {
+                        if loadingApplications {
+                            ProgressView().controlSize(.small)
+                                .transition(.opacity)
+                        } else {
+                            Image(systemName: savedApplicationID != nil && !savedApplicationIsRunning
+                                  ? "exclamationmark.circle" : "chevron.right")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(savedApplicationID != nil && !savedApplicationIsRunning
+                                                 ? Mono.secondaryText : Mono.tertiaryText)
+                                .contentTransition(.symbolEffect(.replace))
+                                .transition(.opacity)
+                        }
+                    }
+                    .frame(width: 18)
+                }
+                .padding(.horizontal, Metrics.cardPadding).padding(.vertical, 12)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(MediaRowButtonStyle())
+            .disabled(loadingApplications || !app.canStartMedia || applicationPanel != nil)
+            .accessibilityLabel(meetingApplicationAccessibilityLabel)
+            .monoAnimation(Motion.swap, value: loadingApplications)
+            .monoAnimation(Motion.swap, value: savedApplicationIsRunning)
+            .monoAnimation(Motion.swap, value: savedApplicationID)
+            if let applicationError {
+                SettingsNotice(applicationError, systemImage: "exclamationmark.circle")
+                    .padding(.horizontal, Metrics.cardPadding)
+                    .padding(.bottom, 12)
+                    .transition(.monoReveal(reduceMotion: reduceMotion))
+            }
+            SettingsCardDivider()
+            SettingsRow("Include my microphone", sublabel: "Adds your voice alongside the app’s audio") {
+                Toggle("Include my microphone", isOn: meetingMicrophoneBinding)
+                    .labelsHidden().toggleStyle(MonoToggleStyle()).disabled(!app.canStartMedia)
+            }
+            .settingsSearchAnchor("library.microphone")
+            SettingsCardDivider()
+            VStack(alignment: .leading, spacing: 14) {
+                Toggle(isOn: $informedParticipants) {
+                    Text("Everyone agrees to the recording")
+                        .font(Typo.body).fixedSize(horizontal: false, vertical: true)
+                }
+                .toggleStyle(MediaCheckboxToggleStyle())
+                .disabled(!app.canStartMedia)
+                ViewThatFits(in: .horizontal) {
                     HStack(spacing: 12) {
-                        Group {
-                            if let selectedApplicationIcon {
-                                Image(nsImage: selectedApplicationIcon).resizable().interpolation(.high)
-                                    .scaledToFit()
-                            } else {
-                                Image(systemName: "app.dashed").font(.system(size: 20, weight: .light))
-                                    .foregroundStyle(Mono.tertiaryText)
-                            }
-                        }
-                        .frame(width: 30, height: 30)
-                        .transition(.opacity)
-                        .id(savedApplicationID)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(meetingApplicationTitle).font(Typo.body)
-                                .contentTransition(.opacity)
-                            Text(meetingApplicationSubtitle)
-                                .font(Typo.secondary).foregroundStyle(Mono.secondaryText)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .contentTransition(.opacity)
-                        }
-                        Spacer(minLength: 8)
-                        ZStack {
-                            if loadingApplications {
-                                ProgressView().controlSize(.small)
-                                    .transition(.opacity)
-                            } else {
-                                Image(systemName: savedApplicationID != nil && !savedApplicationIsRunning
-                                      ? "exclamationmark.circle" : "chevron.right")
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .foregroundStyle(savedApplicationID != nil && !savedApplicationIsRunning
-                                                     ? Mono.secondaryText : Mono.tertiaryText)
-                                    .contentTransition(.symbolEffect(.replace))
-                                    .transition(.opacity)
-                            }
-                        }
-                        .frame(width: 18)
+                        headphonesHint
+                        Spacer(minLength: 12)
+                        startMeetingButton
                     }
-                    .padding(.horizontal, Metrics.cardPadding).padding(.vertical, 12)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(MediaRowButtonStyle())
-                .disabled(loadingApplications || !app.canStartMedia || applicationPanel != nil)
-                .accessibilityLabel(meetingApplicationAccessibilityLabel)
-                .monoAnimation(Motion.swap, value: loadingApplications)
-                .monoAnimation(Motion.swap, value: savedApplicationIsRunning)
-                .monoAnimation(Motion.swap, value: savedApplicationID)
-                if let applicationError {
-                    SettingsNotice(applicationError, systemImage: "exclamationmark.circle")
-                        .padding(.horizontal, Metrics.cardPadding)
-                        .padding(.bottom, 12)
-                        .transition(.monoReveal(reduceMotion: reduceMotion))
-                }
-                SettingsCardDivider()
-                SettingsRow("Include my microphone", sublabel: "Adds your voice alongside the app’s audio") {
-                    Toggle("Include my microphone", isOn: meetingMicrophoneBinding)
-                        .labelsHidden().toggleStyle(MonoToggleStyle()).disabled(!app.canStartMedia)
-                }
-                .settingsSearchAnchor("library.microphone")
-                SettingsCardDivider()
-                VStack(alignment: .leading, spacing: 14) {
-                    Toggle(isOn: $informedParticipants) {
-                        Text("Everyone agrees to the recording")
-                            .font(Typo.body).fixedSize(horizontal: false, vertical: true)
-                    }
-                    .toggleStyle(MediaCheckboxToggleStyle())
-                    .disabled(!app.canStartMedia)
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 12) {
-                            headphonesHint
-                            Spacer(minLength: 12)
-                            startMeetingButton
-                        }
-                        VStack(alignment: .leading, spacing: 10) {
-                            headphonesHint
-                            startMeetingButton
-                        }
+                    VStack(alignment: .leading, spacing: 10) {
+                        headphonesHint
+                        startMeetingButton
                     }
                 }
-                .padding(Metrics.cardPadding)
-                SettingsCardDivider()
-                MediaInlineDisclosure(title: "What gets recorded") {
-                    Text("Records audio from the selected app and your microphone, if enabled. No video. Voice labels are optional after recording and support up to one hour of audio.")
-                        .font(Typo.secondary).foregroundStyle(Mono.secondaryText)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            } else {
-                SettingsRow("Meeting recording", sublabel: "Requires macOS 15 or later. You can still import an audio or video file.") { EmptyView() }
+            }
+            .padding(Metrics.cardPadding)
+            SettingsCardDivider()
+            MediaInlineDisclosure(title: "What gets recorded") {
+                Text("Records audio from the selected app and your microphone, if enabled. No video. Voice labels are optional after recording and support up to one hour of audio.")
+                    .font(Typo.secondary).foregroundStyle(Mono.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .monoAnimation(Motion.reveal, value: applicationError)
@@ -283,7 +279,6 @@ struct MediaLibraryView: View {
             .labelStyle(MediaHintLabelStyle())
     }
 
-    @available(macOS 15.0, *)
     private var startMeetingButton: some View {
         Button("Start meeting", action: startMeeting)
             .buttonStyle(MonoActionButtonStyle(.primary))
@@ -519,7 +514,6 @@ struct MediaLibraryView: View {
             app.transcribeMediaFile(url)
         }
     }
-    @available(macOS 15.0, *)
     private func loadApplications() {
         guard !loadingApplications else { return }
         loadingApplications = true
@@ -569,7 +563,6 @@ struct MediaLibraryView: View {
         }
     }
 
-    @available(macOS 15.0, *)
     private func startMeeting() {
         guard savedApplicationID != nil, !loadingApplications else { return }
         applicationError = nil
@@ -596,7 +589,6 @@ struct MediaLibraryView: View {
         }
     }
 
-    @available(macOS 15.0, *)
     private func availableMeetingApplications() async throws -> [SCRunningApplication] {
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
         var seen = Set<String>()
@@ -610,7 +602,6 @@ struct MediaLibraryView: View {
         }.sorted { $0.applicationName.localizedStandardCompare($1.applicationName) == .orderedAscending }
     }
 
-    @available(macOS 15.0, *)
     private func beginMeeting(with application: SCRunningApplication) {
         persistMeetingApplication(application)
         app.recordMeeting(

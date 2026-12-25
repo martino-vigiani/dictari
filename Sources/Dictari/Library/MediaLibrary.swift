@@ -68,7 +68,6 @@ final class MediaLibrary {
         }
     }
 
-    @available(macOS 15.0, *)
     func startMeeting(application: SCRunningApplication, microphone: Bool, engine: any TranscriptionEngine, language: String, corrector: VocabularyCorrector) {
         guard !isBusy else { return }
         // Stored in English on purpose (see `MediaDocument.displayTitle`): the title is saved
@@ -152,7 +151,7 @@ final class MediaLibrary {
 
     func stopMeeting() async {
         // Keep recording true until capture has flushed its last chunks.
-        if stopTask == nil, #available(macOS 15.0, *), let recorder = capture as? MeetingCapture {
+        if stopTask == nil, let recorder = capture as? MeetingCapture {
             capture = nil
             stopTask = Task { await recorder.stop() }
         }

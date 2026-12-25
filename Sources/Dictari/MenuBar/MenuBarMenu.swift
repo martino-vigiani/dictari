@@ -91,17 +91,15 @@ final class MenuBarMenu: NSObject, NSMenuDelegate {
         primaryItem?.image = Self.symbol(presentation.primary.symbolName)
         primaryItem?.isEnabled = presentation.primary.isEnabled
         primaryItem?.toolTip = presentation.primary.shortcut
-        if #available(macOS 14.4, *) { primaryItem?.subtitle = presentation.primary.shortcut }
+        primaryItem?.subtitle = presentation.primary.shortcut
 
         copyItem?.isEnabled = presentation.copy.isEnabled
         copyItem?.representedObject = Action.copy(presentation.copy.fullText)
         copyItem?.toolTip = presentation.copy.isEnabled
             ? MenuBarPresentation.compactPreview(presentation.copy.fullText, limit: 240)
             : String(localized: "Your next dictation appears here", comment: "Menu bar tooltip when there is no dictation yet")
-        if #available(macOS 14.4, *) {
-            copyItem?.subtitle = presentation.copy.preview
-                ?? String(localized: "No dictation yet", comment: "Menu bar subtitle when there is no dictation yet")
-        }
+        copyItem?.subtitle = presentation.copy.preview
+            ?? String(localized: "No dictation yet", comment: "Menu bar subtitle when there is no dictation yet")
 
         profileItem?.title = presentation.profileTitle
         for item in profileItem?.submenu?.items ?? [] {

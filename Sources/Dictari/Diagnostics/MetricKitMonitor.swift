@@ -23,13 +23,6 @@ final class MetricKitMonitor: NSObject, MXMetricManagerSubscriber, @unchecked Se
         MXMetricManager.shared.add(self)
     }
 
-    @MainActor
-    func stop() {
-        guard isStarted else { return }
-        MXMetricManager.shared.remove(self)
-        isStarted = false
-    }
-
     nonisolated func didReceive(_ payloads: [MXMetricPayload]) {
         persist(payloads.map { $0.jsonRepresentation() }, kind: .metrics)
     }

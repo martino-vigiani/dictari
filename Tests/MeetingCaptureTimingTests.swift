@@ -4,7 +4,6 @@ import XCTest
 
 /// Exercises the real conversion/sealing path with in-memory PCM, without creating SCStream,
 /// opening a microphone, requesting permission, synthesizing speech, or playing audio.
-@available(macOS 15.0, *)
 final class MeetingCaptureTimingTests: XCTestCase {
     func testTimestampGapSealsSeparateChunksWithoutCompressingMeetingTime() throws {
         // Regression: appending discontinuous buffers attributed later words to an earlier time.
@@ -129,7 +128,6 @@ private struct CaptureTimingFixture {
         try archive.save(document)
     }
 
-    @available(macOS 15.0, *)
     func makeCapture() -> MeetingCapture {
         let events = events
         return MeetingCapture(archive: archive, documentID: document.id,

@@ -722,8 +722,8 @@ enum TranscriptPillPolicy {
     }
 }
 
-/// What the cancel shortcut (a bare Escape by default) means in each state. The tap claims the
-/// key only while one of these has a target, so Escape keeps working in every other app.
+/// What the cancel shortcut (a bare Escape by default) means in each state. The key is
+/// registered only while one of these has a target, so Escape keeps working in every other app.
 enum CancelShortcutPolicy {
     enum Target: Equatable, Sendable {
         case none
@@ -837,14 +837,6 @@ enum AppearanceMode: String, Codable, CaseIterable, Sendable, Identifiable {
         case .dark: return String(localized: "appearance.dark", defaultValue: "Dark", comment: "Appearance: dark theme")
         }
     }
-    var colorScheme: ColorSchemeChoice {
-        switch self {
-        case .system: return .system
-        case .light: return .light
-        case .dark: return .dark
-        }
-    }
-    enum ColorSchemeChoice { case system, light, dark }
 }
 
 enum PillStyle: String, Codable, CaseIterable, Sendable, Identifiable {
