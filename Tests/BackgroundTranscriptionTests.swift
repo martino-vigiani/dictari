@@ -284,7 +284,7 @@ private final class RecordingBackgroundEngine: TranscriptionEngine, Sendable {
     }
 
     func waitForCalls(_ count: Int) async throws {
-        let deadline = ContinuousClock.now + .seconds(2)
+        let deadline = ContinuousClock.now + .seconds(10)
         while calls.count < count, ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(2))
         }

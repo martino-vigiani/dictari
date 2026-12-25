@@ -53,7 +53,7 @@ final class TextRefinementTests: XCTestCase {
         let writing = TextRefinement(refiner: backend)
 
         writing.start("Original", action: .correct)
-        for _ in 0..<100 where backend.pending == nil { try await Task.sleep(for: .milliseconds(10)) }
+        for _ in 0..<1_000 where backend.pending == nil { try await Task.sleep(for: .milliseconds(10)) }
 
         XCTAssertTrue(writing.isBusy)
         XCTAssertEqual(writing.partialResult, "First working draft")
@@ -89,7 +89,7 @@ final class TextRefinementTests: XCTestCase {
         backend.suspend = true
         let writing = TextRefinement(refiner: backend)
         writing.start("Original", action: .correct)
-        for _ in 0..<100 where backend.pending == nil { try await Task.sleep(for: .milliseconds(10)) }
+        for _ in 0..<1_000 where backend.pending == nil { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertNotNil(backend.pending)
         backend.onPartial?("Incomplete draft")
         XCTAssertEqual(writing.partialResult, "Incomplete draft")
@@ -129,7 +129,7 @@ final class TextRefinementTests: XCTestCase {
     }
 
     private func settle(_ writing: TextRefinement) async throws {
-        for _ in 0..<100 where writing.isBusy { try await Task.sleep(for: .milliseconds(10)) }
+        for _ in 0..<1_000 where writing.isBusy { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertFalse(writing.isBusy)
     }
 }

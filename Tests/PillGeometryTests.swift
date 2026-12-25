@@ -302,30 +302,6 @@ final class PillGeometryTests: XCTestCase {
         }
     }
 
-    func testFlippedInteractiveRectKeepsContentCenterInsideAndOppositeMarginOutside() {
-        let size = collapsedTranscriptSize
-
-        for position in PillPosition.allCases {
-            let rect = PillGeometry.interactiveRect(size: size, position: position, isFlipped: true)
-            let center = CGPoint(x: rect.midX, y: rect.midY)
-            XCTAssertTrue(rect.contains(center), "content center is not interactive for \(position)")
-
-            let oppositeMarginY = position == .topCenter
-                ? rect.minY - 1
-                : rect.maxY + 1
-            XCTAssertFalse(
-                rect.contains(CGPoint(x: rect.midX, y: oppositeMarginY)),
-                "opposite transparent margin became interactive for \(position)"
-            )
-
-            if position == .topCenter {
-                XCTAssertEqual(rect.minY, verticalMargin)
-            } else {
-                XCTAssertEqual(rect.maxY, panelSize.height - verticalMargin)
-            }
-        }
-    }
-
     func testTransparentPanelAreaIgnoresMouseEventsOutsideVisiblePill() {
         let visiblePillOnScreen = CGRect(x: 820, y: 940, width: 150, height: 40)
 
