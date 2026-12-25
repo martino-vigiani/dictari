@@ -8,7 +8,9 @@ final class BackgroundTranscriptionSession: @unchecked Sendable {
     struct Tuning: Sendable {
         var minimumSeconds: Double = 3
         var silenceSeconds: Double = 0.45
-        var maximumSeconds: Double = 15
+        /// Longest stretch without a pause that is still decoded in the background, at the first
+        /// pause that follows. It bounds the buffer (4 MB); beyond it the rest waits for stop.
+        var maximumSeconds: Double = 60
         var queuedChunks: Int = 256
     }
 
@@ -201,8 +203,10 @@ struct BackgroundPhraseSegmenter {
         minimumSamples = max(160, Int(tuning.minimumSeconds * 16_000))
         silenceSamples = max(160, Int(tuning.silenceSeconds * 16_000))
         maximumSamples = max(minimumSamples + silenceSamples, Int(tuning.maximumSeconds * 16_000))
-        samples.reserveCapacity(maximumSamples)
+        samples.reserveCapacity(Self.typicalSamples)
     }
+
+    private static let typicalSamples = 15 * 16_000
 
     mutating func append(_ input: [Float]) -> [[Float]] {
         guard !suspended else { return [] }
@@ -236,7 +240,7 @@ struct BackgroundPhraseSegmenter {
             if samples.count >= minimumSamples, quietCount >= silenceSamples {
                 complete.append(samples)
                 samples = []
-                samples.reserveCapacity(maximumSamples)
+                samples.reserveCapacity(Self.typicalSamples)
                 peakRMS = 0
                 quietCount = 0
                 sawSpeech = false

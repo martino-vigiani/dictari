@@ -187,9 +187,18 @@ final class BackgroundTranscriptionTests: XCTestCase {
         }
     }
 
+    // Regression: 15 s without a pause suspended the background work for the rest of the
+    // dictation, so everything said afterwards was decoded only after stop.
+    func testALongStretchWithoutPausesIsDecodedAtTheNextPause() {
+        var segmenter = BackgroundPhraseSegmenter()
+        let stretch = [Float](repeating: 0.03, count: 16_000 * 40)
+        XCTAssertEqual(segmenter.append(stretch + pause + speech + pause), [stretch + pause, speech + pause])
+        XCTAssertFalse(segmenter.suspended)
+    }
+
     func testLongUninterruptedSpeechIsNotCutAndBackgroundMemoryIsBounded() {
         var segmenter = BackgroundPhraseSegmenter()
-        let longSpeech = [Float](repeating: 0.03, count: 16_000 * 20)
+        let longSpeech = [Float](repeating: 0.03, count: 16_000 * 61)
         XCTAssertTrue(segmenter.append(longSpeech).isEmpty)
         XCTAssertTrue(segmenter.suspended)
         XCTAssertTrue(segmenter.append(pause + speech + pause).isEmpty)
