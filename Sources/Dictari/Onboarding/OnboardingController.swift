@@ -40,11 +40,6 @@ final class OnboardingController: NSObject, NSWindowDelegate {
         UserDefaults.standard.set(true, forKey: completedKey)
     }
 
-    /// Development aid: show the flow again on next launch.
-    static func resetCompletion() {
-        UserDefaults.standard.removeObject(forKey: completedKey)
-    }
-
     // MARK: - Presentation
 
     func present() {

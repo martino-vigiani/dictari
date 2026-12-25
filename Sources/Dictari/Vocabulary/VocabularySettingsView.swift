@@ -572,22 +572,6 @@ struct FlowRow: Layout {
     }
 }
 
-// MARK: - Button styles
-
-/// Kept for the screens that still use it (AI Agents, Dictation, History, Team). Vocabulary
-/// itself has moved to `MonoActionButtonStyle(.primary, size: .small)`, which this mirrors.
-struct VocabularyQuietButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(Typo.secondary.weight(.medium))
-            .foregroundStyle(Mono.selectionText)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 4)
-            .background(Capsule(style: .continuous).fill(Mono.selection))
-            .modifier(MonoPressFeedback(isPressed: configuration.isPressed))
-    }
-}
-
 // MARK: - Previews
 
 #if DEBUG

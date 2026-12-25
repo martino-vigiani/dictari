@@ -2,13 +2,9 @@
 // Dictari — small, dependency-free B/W building blocks used across
 // settings, dashboard, and any future view.
 //
-// Naming: MonoCard, DotMeter, SettingRow — unique and collision-safe.
-//
 // Design principles applied (make-interfaces-feel-better):
 // - Concentric border radius: card outer radius + card padding = inner content radius
 // - Scale on press (0.96) where interactive
-// - Minimum 40 pt hit area on SettingRow via frame
-// - Tabular numbers on DotMeter count labels via .monospacedDigit()
 // - Shadows layered over borders where appropriate (card)
 // - Interruptible spring animations on hover/press state
 
@@ -97,7 +93,7 @@ extension AnyTransition {
 // MARK: - MonoActionButtonStyle
 
 /// The settings button. One style, four roles, two sizes — replaces the per-screen copies
-/// (`MediaActionStyle`, `VocabularyQuietButtonStyle`, `DestructiveMonoButtonStyle`, …).
+/// (`MediaActionStyle`, `DestructiveMonoButtonStyle`, …).
 ///
 /// - `.primary`: ink fill, paper text. At most one per card; it is the only emphasis Mono has.
 /// - `.secondary`: field-grey fill. The default for everything else.
@@ -394,89 +390,6 @@ private struct MonoSegment: View {
     }
 }
 
-// MARK: - DotMeter
-
-/// A row of filled/empty dots representing a 1…n rating (speed, accuracy, etc.)
-///
-/// ```swift
-/// DotMeter(filled: model.speed)         // uses default total of 5
-/// DotMeter(filled: 3, total: 5)
-/// ```
-struct DotMeter: View {
-    var filled: Int
-    var total: Int = 5
-
-    // Dot geometry
-    private let dotSize: CGFloat = 7
-    private let dotSpacing: CGFloat = 4
-
-    var body: some View {
-        HStack(spacing: dotSpacing) {
-            ForEach(0..<total, id: \.self) { index in
-                Circle()
-                    .fill(index < filled ? Mono.ink(0.80) : Mono.ink(0.15))
-                    .frame(width: dotSize, height: dotSize)
-                    // Concentric: no inner content, so no nested radius needed
-            }
-        }
-        // Expose filled count to accessibility as a numeric value
-        .accessibilityElement()
-        .accessibilityLabel("\(filled) out of \(total)")
-        .accessibilityValue("\(filled)")
-    }
-}
-
-// MARK: - SettingRow
-
-/// A single label + trailing control row at `Metrics.rowHeight`.
-///
-/// ```swift
-/// SettingRow(label: "Injection method") {
-///     Picker("", selection: $method) { … }
-///         .labelsHidden()
-/// }
-/// ```
-struct SettingRow<Trailing: View>: View {
-    var label: LocalizedStringKey
-    var sublabel: LocalizedStringKey? = nil
-    @ViewBuilder var trailing: Trailing
-
-    // Hover feedback (macOS)
-    @State private var isHovered = false
-
-    var body: some View {
-        HStack(spacing: 8) {
-            // Label stack
-            VStack(alignment: .leading, spacing: 1) {
-                Text(label)
-                    .font(Typo.body)
-                    .foregroundStyle(Mono.primaryText)
-
-                if let sublabel {
-                    Text(sublabel)
-                        .font(Typo.secondary)
-                        .foregroundStyle(Mono.tertiaryText)
-                }
-            }
-
-            Spacer(minLength: 12)
-
-            trailing
-        }
-        // Ensure minimum 40 pt hit area (surfaces principle)
-        .frame(minHeight: Metrics.rowHeight)
-        .padding(.horizontal, 4)
-        .background(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                // Inner radius = card outer radius (12) − padding (16) ≈ use 7 for nested content
-                .fill(isHovered ? Mono.hover : Color.clear)
-                .animation(Motion.snap, value: isHovered)
-        )
-        .onHover { isHovered = $0 }
-        .accessibilityElement(children: .combine)
-    }
-}
-
 // MARK: - MonoToggleStyle
 
 /// A strictly black & white switch. AppKit's `.switch` toggle ignores SwiftUI `.tint`
@@ -756,61 +669,11 @@ private func demo(_ text: String) -> LocalizedStringKey { LocalizedStringKey(tex
 #Preview("MonoCard") {
     VStack(spacing: 16) {
         MonoCard(title: demo("Model")) {
-            SettingRow(label: demo("Speed"),
-                       sublabel: demo("Tokens per second")) {
-                DotMeter(filled: 4)
-            }
-            SettingRow(label: demo("Accuracy")) {
-                DotMeter(filled: 5)
-            }
+            Text(demo("Speed"))
         }
 
         MonoCard {
-            SettingRow(label: demo("No title card")) {
-                Text(verbatim: "Value")
-                    .font(Typo.secondary)
-                    .foregroundStyle(Mono.secondaryText)
-            }
-        }
-    }
-    .padding(24)
-    .background(Mono.windowBackground)
-    .frame(width: 400)
-}
-
-#Preview("DotMeter") {
-    VStack(alignment: .leading, spacing: 8) {
-        ForEach(0...5, id: \.self) { n in
-            HStack {
-                Text(verbatim: "\(n)/5")
-                    .font(Typo.mono)
-                    .foregroundStyle(Mono.secondaryText)
-                    .frame(width: 32, alignment: .leading)
-                    .monospacedDigit()
-                DotMeter(filled: n)
-            }
-        }
-    }
-    .padding(24)
-    .background(Mono.windowBackground)
-}
-
-#Preview("SettingRow") {
-    MonoCard {
-        VStack(spacing: 0) {
-            SettingRow(label: demo("Launch at login")) {
-                Toggle("", isOn: .constant(true))
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
-            }
-            Divider().opacity(0.3)
-            SettingRow(label: demo("Injection method"),
-                       sublabel: demo("How text is delivered")) {
-                Text(verbatim: "Paste (⌘V)")
-                    .font(Typo.secondary)
-                    .foregroundStyle(Mono.secondaryText)
-            }
+            Text(demo("No title card"))
         }
     }
     .padding(24)

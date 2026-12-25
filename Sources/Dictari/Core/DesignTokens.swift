@@ -68,9 +68,6 @@ enum Mono {
 
 enum Metrics {
     // Pill
-    static let pillIdleSize = CGSize(width: 120, height: 28)
-    static let pillRecordingSize = CGSize(width: 360, height: 44)
-    static let pillCornerRadius: CGFloat = 22
     static let pillBottomInset: CGFloat = 48
 
     // Waveform — compact, sized for the small dark pill (only the lines show while speaking).
@@ -139,8 +136,7 @@ enum Motion {
     /// eye should register "this arrived", not follow it.
     static let travel: CGFloat = 6
 
-    /// Pill enter/exit durations (seconds).
-    static let pillEnter: Double = 0.30
+    /// Pill exit duration (seconds).
     static let pillExit: Double = 0.22
     /// The window must not be ordered out before the content has finished leaving. Derived
     /// from `pillExit` so the two can never drift apart.
@@ -178,7 +174,6 @@ enum Typo {
     static let tileLabel = Font.system(size: 10, weight: .semibold)                // tile caption, uppercased
     static let metricValue = Font.system(size: 22, weight: .semibold, design: .rounded)
     static let pillControl = Font.system(size: 11, weight: .medium)
-    static let micLabel = Font.system(size: 10, weight: .medium, design: .rounded)
     static let mono = Font.system(size: 11, weight: .regular, design: .monospaced)
     // Signature: an elegant serif for the single big "Time Saved" figure.
     static let heroMetric = Font.system(size: 46, weight: .semibold, design: .serif)

@@ -27,7 +27,6 @@ struct KeyRecorderView: View {
     @State private var isRecording = false
     @State private var isPressed = false
     @State private var monitorToken: Any?
-    @State private var validationHint: LocalizedStringKey?
 
     // MARK: Body
 
@@ -63,7 +62,7 @@ struct KeyRecorderView: View {
                         .fill(Mono.ink(0.70))
                         .frame(width: 5, height: 5)
 
-                    Text(validationHint ?? "Recording…")
+                    Text("Recording…")
                         .font(Typo.mono)
                         .foregroundStyle(Mono.primaryText)
                         .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.85)))
@@ -111,7 +110,6 @@ struct KeyRecorderView: View {
 
     private func startRecording() {
         guard monitorToken == nil else { return }
-        validationHint = nil
         isRecording = true
 
         // Local monitor: captured BEFORE the system sees it, so no beep for
@@ -133,7 +131,6 @@ struct KeyRecorderView: View {
         if commit, let s = newShortcut {
             shortcut = s
         }
-        validationHint = nil
         isRecording = false
     }
 

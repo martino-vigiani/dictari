@@ -271,7 +271,6 @@ final class AppCoordinator {
         var applicationBundleID: String? = nil
         var writingRule: AppWritingRule? = nil
         var revisionAction: WritingAction? = nil
-        var correctionShortcut = false
         var preferences: DictationPreferences
         var language: String { preferences.language }
         let modelID: String
@@ -980,24 +979,6 @@ final class AppCoordinator {
         case .ordinary, .startConversation, .stopDictation: break
         }
         let activationAt = DictationStageTiming.enabled ? ContinuousClock.now : nil
-        if !revise, case .listening = state, recordingContext?.correctionShortcut == true,
-           DictationRevisionPolicy.isConstituentModifier(settings.data.dictationShortcut) {
-            return
-        }
-        // A constituent modifier may already have started ordinary dictation while
-        // the user was assembling the correction chord. Upgrade that same capture.
-        if revise, case .listening = state, recordingContext?.correctionShortcut == false,
-           DictationRevisionPolicy.isConstituentModifier(settings.data.dictationShortcut) {
-            // The tap provisionally treats a second chord as a toggle stop. This
-            // prefix upgrade keeps recording, so retire its Return reservation now.
-            if let provisional = hotkey.claimDeferredSubmitWindow(openIfMissing: false) {
-                hotkey.closeDeferredSubmitWindow(provisional)
-            }
-            recordingContext?.revisionAction = .correct
-            recordingContext?.correctionShortcut = true
-            return
-        }
-
         switch settings.data.interactionMode {
         case .toggle:
             switch ToggleHotkeyAction.resolve(for: state) {
@@ -1029,7 +1010,6 @@ final class AppCoordinator {
         mediaLibrary.startFile(url, engine: transcriber, language: settings.data.defaultLanguage, corrector: vocabulary.corrector)
     }
 
-    @available(macOS 15.0, *)
     func recordMeeting(application: SCRunningApplication, microphone: Bool) {
         guard canStartMedia else { return }
         mediaLibrary.startMeeting(application: application, microphone: microphone, engine: transcriber,
@@ -1141,7 +1121,6 @@ final class AppCoordinator {
             sessionApp = injector.frontAppInfo()
             context.preferences = settings.data.dictationPreferences(for: sessionApp.bundleID)
             context.writingRule = settings.data.writingRule(for: sessionApp.bundleID)
-            context.correctionShortcut = revise
             // No generative rewrite per segment: it would put a model round trip between each
             // pause and its paste, and a conversation's turns are delivered as spoken.
             context.revisionAction = conversationMode ? nil : DictationRevisionPolicy.action(
@@ -1992,8 +1971,6 @@ final class AppCoordinator {
         )
     }
 
-    func toggleDictation() { handleActivate() }
-
     func cancelDictation() {
         guard state.isActive else { return }
         switch ConversationPolicy.cancel(
@@ -2239,7 +2216,7 @@ final class AppCoordinator {
     }
 
     /// Escape means "stop what the pill is doing": cancel a dictation, dismiss the copied
-    /// transcript, or fold the idle menu. The tap only claims it while one of these applies.
+    /// transcript, or fold the idle menu. The key is registered only while one of these applies.
     private func handleCancelShortcut() {
         switch CancelShortcutPolicy.target(state: state, idleMenuExpanded: pillExpanded) {
         case .cancelDictation: cancelDictation()
@@ -2301,19 +2278,6 @@ final class AppCoordinator {
     func setPillVisible(_ visible: Bool) {
         guard pillVisible != visible else { return }
         pillVisible = visible
-    }
-
-    /// Available independently of pill visibility and history retention. This reuses only the
-    /// transcript already kept in memory; copying never synthesizes input or changes focus.
-    func copyLastTranscription() {
-        guard !lastTranscript.isEmpty else { return }
-        guard writeClipboard(lastTranscript) else {
-            setState(.error(String(localized: "Copy failed — transcript remains in History", comment: "Pill error")))
-            pill.show()
-            // Every other error path retires itself; this one used to stay up indefinitely.
-            scheduleHide(after: FeedbackTiming.errorHoldSeconds)
-            return
-        }
     }
 
     func clearTranscriptionHistory() {
@@ -2471,7 +2435,7 @@ final class AppCoordinator {
         guard var session = conversation, state == .listening else { return }
         let context = recordingContext
         recordingContext = nil
-        // A tap-armed Return window cannot belong to any delivery here (see `setState`).
+        // An armed Return window cannot belong to any delivery here (see `setState`).
         if let stale = hotkey.claimDeferredSubmitWindow(openIfMissing: false) {
             hotkey.closeDeferredSubmitWindow(stale)
         }
@@ -3166,13 +3130,10 @@ private struct DictationStageTiming: Sendable {
     let startAt: ContinuousClock.Instant
     var pillShowReturnedAt: ContinuousClock.Instant?
     var stopAt: ContinuousClock.Instant?
-    var stopTargetSnapshotReturnedAt: ContinuousClock.Instant?
     var audioStoppedAt: ContinuousClock.Instant?
     var inferenceTaskStartedAt: ContinuousClock.Instant?
     var inferenceAwaitStartedAt: ContinuousClock.Instant?
     var transcriptReadyAt: ContinuousClock.Instant?
-    var stopTargetWaitStartedAt: ContinuousClock.Instant?
-    var stopTargetReadyAt: ContinuousClock.Instant?
     var deliveryReturnedAt: ContinuousClock.Instant?
     var feedbackReturnedAt: ContinuousClock.Instant?
 
@@ -3194,19 +3155,17 @@ private struct DictationStageTiming: Sendable {
         let outcomeName = outcome.rawValue
         let handlerToPillShowReturn = Self.milliseconds(from: activationAt, to: pillShowReturnedAt)
         let startToPillShowReturn = Self.milliseconds(from: startAt, to: pillShowReturnedAt)
-        let stopToSnapshotReturn = Self.milliseconds(from: stopAt, to: stopTargetSnapshotReturnedAt)
         let stopToAudioStopped = Self.milliseconds(from: stopAt, to: audioStoppedAt)
         let audioStoppedToInferenceTask = Self.milliseconds(from: audioStoppedAt, to: inferenceTaskStartedAt)
         let stopToInferenceAwait = Self.milliseconds(from: stopAt, to: inferenceAwaitStartedAt)
         let inferenceAwait = Self.milliseconds(from: inferenceAwaitStartedAt, to: transcriptReadyAt)
-        let afterASRTargetWait = Self.milliseconds(from: stopTargetWaitStartedAt, to: stopTargetReadyAt)
         let transcriptReadyToDeliveryReturn = Self.milliseconds(from: transcriptReadyAt, to: deliveryReturnedAt)
         let stopToDeliveryReturn = Self.milliseconds(from: stopAt, to: deliveryReturnedAt)
         let stopToFeedbackReturn = Self.milliseconds(from: stopAt, to: feedbackReturnedAt)
 
         Task.detached(priority: .utility) {
             Self.log.notice(
-                "mode=\(modeName, privacy: .public) outcome=\(outcomeName, privacy: .public) handlerToPillShowReturnMs=\(handlerToPillShowReturn, privacy: .public) startToPillShowReturnMs=\(startToPillShowReturn, privacy: .public) stopToSnapshotReturnMs=\(stopToSnapshotReturn, privacy: .public) stopToAudioStoppedMs=\(stopToAudioStopped, privacy: .public) audioStoppedToInferenceTaskMs=\(audioStoppedToInferenceTask, privacy: .public) stopToInferenceAwaitMs=\(stopToInferenceAwait, privacy: .public) inferenceOrFinalizationAwaitMs=\(inferenceAwait, privacy: .public) afterASRTargetWaitMs=\(afterASRTargetWait, privacy: .public) transcriptReadyToDeliveryReturnMs=\(transcriptReadyToDeliveryReturn, privacy: .public) stopToDeliveryReturnMs=\(stopToDeliveryReturn, privacy: .public) stopToFeedbackReturnMs=\(stopToFeedbackReturn, privacy: .public)"
+                "mode=\(modeName, privacy: .public) outcome=\(outcomeName, privacy: .public) handlerToPillShowReturnMs=\(handlerToPillShowReturn, privacy: .public) startToPillShowReturnMs=\(startToPillShowReturn, privacy: .public) stopToAudioStoppedMs=\(stopToAudioStopped, privacy: .public) audioStoppedToInferenceTaskMs=\(audioStoppedToInferenceTask, privacy: .public) stopToInferenceAwaitMs=\(stopToInferenceAwait, privacy: .public) inferenceOrFinalizationAwaitMs=\(inferenceAwait, privacy: .public) transcriptReadyToDeliveryReturnMs=\(transcriptReadyToDeliveryReturn, privacy: .public) stopToDeliveryReturnMs=\(stopToDeliveryReturn, privacy: .public) stopToFeedbackReturnMs=\(stopToFeedbackReturn, privacy: .public)"
             )
         }
     }

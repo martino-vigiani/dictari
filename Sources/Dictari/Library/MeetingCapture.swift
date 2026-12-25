@@ -3,7 +3,6 @@ import AVFoundation
 import ScreenCaptureKit
 
 /// Every mutable audio field is confined to queue. Main actor owns stream lifecycle only.
-@available(macOS 15.0, *)
 final class MeetingCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     private let queue = DispatchQueue(label: "Dictari.meeting.capture", qos: .userInitiated)
     private var stream: SCStream?
