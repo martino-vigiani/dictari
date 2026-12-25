@@ -453,8 +453,8 @@ final class LocalMCPService: @unchecked Sendable {
         let app = string(arguments["app"]).folded
         let language = string(arguments["language"]).folded
         let status = string(arguments["status"], default: "all").lowercased()
-        let since = dateArgument(arguments["since"])
-        let until = dateArgument(arguments["until"])
+        let since = try dateArgument("since", in: arguments)
+        let until = try dateArgument("until", in: arguments)
         return try history(scope: scope).filter { entry in
             if !query.isEmpty, !entry.displayText.folded.contains(query) { return false }
             let application = [entry.appName, entry.appBundleID].compactMap { $0 }.joined(separator: " ").folded
@@ -508,7 +508,7 @@ final class LocalMCPService: @unchecked Sendable {
         let dayFormatter = DateFormatter()
         dayFormatter.calendar = Calendar(identifier: .gregorian)
         dayFormatter.locale = Locale(identifier: "en_US_POSIX")
-        dayFormatter.timeZone = TimeZone(secondsFromGMT: 0)
+        // Local days, like the date limits.
         dayFormatter.dateFormat = "yyyy-MM-dd"
         for entry in successful {
             appWords[entry.appName ?? "Unknown", default: 0] += entry.wordCount
@@ -531,19 +531,24 @@ final class LocalMCPService: @unchecked Sendable {
         ]
     }
 
+    private var mediaDirectory: URL { root.appendingPathComponent("Transcripts", isDirectory: true) }
+
+    private func mediaDocument(in folder: URL) -> MediaDocument? {
+        let url = folder.appendingPathComponent("document.json")
+        guard let data = try? boundedData(at: url, maximumBytes: 16 * 1024 * 1024),
+              let document = try? decoder.decode(MediaDocument.self, from: data),
+              document.id.uuidString == folder.lastPathComponent else { return nil }
+        return document
+    }
+
     private func mediaDocuments() throws -> [MediaDocument] {
         try require("media")
-        let directory = root.appendingPathComponent("Transcripts", isDirectory: true)
+        let directory = mediaDirectory
         guard FileManager.default.fileExists(atPath: directory.path) else { return [] }
         return try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
             .prefix(10_000)
-            .compactMap { folder in
-                let url = folder.appendingPathComponent("document.json")
-                guard let data = try? boundedData(at: url, maximumBytes: 16 * 1024 * 1024),
-                      let document = try? decoder.decode(MediaDocument.self, from: data),
-                      document.id.uuidString == folder.lastPathComponent else { return nil }
-                return document
-            }.sorted { $0.created > $1.created }
+            .compactMap(mediaDocument(in:))
+            .sorted { $0.created > $1.created }
     }
 
     private func listMedia(_ arguments: [String: Any]) throws -> [String: Any] {
@@ -566,13 +571,17 @@ final class LocalMCPService: @unchecked Sendable {
     }
 
     private func getMediaTranscript(_ arguments: [String: Any]) throws -> [String: Any] {
+        try require("media")
         guard let identifier = UUID(uuidString: string(arguments["id"])),
-              let document = try mediaDocuments().first(where: { $0.id == identifier }) else {
+              let document = mediaDocument(
+                  in: mediaDirectory.appendingPathComponent(identifier.uuidString, isDirectory: true)
+              ) else {
             throw MCPServiceError.notFound("Media transcript not found")
         }
         let offset = boundedInt(arguments["offset"], default: 0, minimum: 0, maximum: 10_000_000)
         let maximum = boundedInt(arguments["max_chars"], default: 6_000, minimum: 1, maximum: Self.maximumTextCharacters)
-        let chunk = characterSlice(document.transcript, offset: offset, limit: maximum)
+        let transcript = document.transcript
+        let chunk = characterSlice(transcript, offset: offset, limit: maximum)
         return [
             "id": document.id.uuidString,
             "title": document.title,
@@ -582,7 +591,7 @@ final class LocalMCPService: @unchecked Sendable {
             "text": chunk.text,
             "offset": offset,
             "next_offset": chunk.hasMore ? offset + chunk.count : NSNull(),
-            "text_length": document.transcript.count,
+            "text_length": transcript.count,
         ]
     }
 
@@ -711,8 +720,8 @@ final class LocalMCPService: @unchecked Sendable {
             "app": ["type": "string"],
             "language": ["type": "string"],
             "status": ["enum": ["all", "success", "failure"]],
-            "since": ["type": ["string", "number"]],
-            "until": ["type": ["string", "number"]],
+            "since": ["type": ["string", "number"], "description": Self.dateFormats],
+            "until": ["type": ["string", "number"], "description": Self.dateFormats],
             "limit": ["type": "integer"],
             "cursor": ["type": ["string", "integer"]],
             "snippet_chars": ["type": "integer"],
@@ -725,8 +734,8 @@ final class LocalMCPService: @unchecked Sendable {
         let statisticsProperties: [String: Any] = [
             "app": ["type": "string"],
             "language": ["type": "string"],
-            "since": ["type": ["string", "number"]],
-            "until": ["type": ["string", "number"]],
+            "since": ["type": ["string", "number"], "description": Self.dateFormats],
+            "until": ["type": ["string", "number"], "description": Self.dateFormats],
             "top_n": ["type": "integer"],
             "days": ["type": "integer"],
         ]
@@ -856,10 +865,49 @@ final class LocalMCPService: @unchecked Sendable {
         value as? String ?? defaultValue
     }
 
-    private func dateArgument(_ value: Any?) -> Date? {
+    private static let dateFormats =
+        "ISO 8601 date or date-time. Without a time zone it is local time; a bare date covers the whole day. A number is seconds since 2001-01-01 UTC."
+
+    /// An unreadable date must fail: ignoring it would answer for the whole history instead.
+    private func dateArgument(_ name: String, in arguments: [String: Any]) throws -> Date? {
+        guard let value = arguments[name], !(value is NSNull) else { return nil }
         if let number = value as? NSNumber { return Date(timeIntervalSinceReferenceDate: number.doubleValue) }
-        guard let string = value as? String else { return nil }
-        return ISO8601DateFormatter().date(from: string)
+        guard let string = (value as? String)?.trimmingCharacters(in: .whitespaces) else {
+            throw MCPServiceError.invalid("\(name): \(Self.dateFormats)")
+        }
+        if string.isEmpty { return nil }
+        guard let date = Self.date(from: string, endOfDay: name == "until") else {
+            throw MCPServiceError.invalid("\(name): \(Self.dateFormats)")
+        }
+        return date
+    }
+
+    static func date(from string: String, endOfDay: Bool, timeZone: TimeZone = .current) -> Date? {
+        // DateFormatter reads "26-05-09" as the year 26, which would mean the whole history.
+        guard string.prefix(while: \.isNumber).count == 4 else { return nil }
+        let formatter = ISO8601DateFormatter()
+        for options in [ISO8601DateFormatter.Options.withInternetDateTime,
+                        [.withInternetDateTime, .withFractionalSeconds]] {
+            formatter.formatOptions = options
+            if let date = formatter.date(from: string) { return date }
+        }
+        let local = DateFormatter()
+        local.locale = Locale(identifier: "en_US_POSIX")
+        local.calendar = Calendar(identifier: .gregorian)
+        local.timeZone = timeZone
+        local.isLenient = false
+        for format in ["yyyy-MM-dd'T'HH:mm:ss.SSS", "yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd'T'HH:mm",
+                       "yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd HH:mm", "yyyy-MM-dd'T'HH:mmXXXXX"] {
+            local.dateFormat = format
+            if let date = local.date(from: string) { return date }
+        }
+        // Read at noon: where daylight saving skips midnight, the day has no 00:00 to parse.
+        local.dateFormat = "yyyy-MM-dd HH"
+        guard let noon = local.date(from: string + " 12") else { return nil }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        guard let day = calendar.dateInterval(of: .day, for: noon) else { return nil }
+        return endOfDay ? day.end.addingTimeInterval(-0.001) : day.start
     }
 
     private func isoString(_ date: Date) -> String {
