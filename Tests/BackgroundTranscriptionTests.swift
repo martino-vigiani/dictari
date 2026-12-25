@@ -64,6 +64,33 @@ final class BackgroundTranscriptionTests: XCTestCase {
         XCTAssertTrue(engine.calls.allSatisfy { $0.samples.count >= BackgroundTranscriptionSession.minimumDecodeSamples })
     }
 
+    // Decoding a 20 s phrase again takes several model windows, all of them after stop.
+    func testQuietTailAfterALongPhraseDoesNotDecodeItAgain() async throws {
+        let engine = RecordingBackgroundEngine()
+        let long = [Float](repeating: 0.1, count: 20 * 16_000) + pause
+        let session = BackgroundTranscriptionSession(engine: engine, language: "it")
+        session.append(long, at: 0)
+        try await engine.waitForCalls(1)
+        let quiet = try await session.finish(samples: long + [Float](repeating: 0.001, count: 2_383))
+        XCTAssertEqual(quiet, "phrase1")
+        XCTAssertEqual(engine.calls.count, 1)
+
+        // Anything louder may be a word, so it is still heard in context.
+        let audible = BackgroundTranscriptionSession(engine: engine, language: "it")
+        audible.append(long, at: 0)
+        try await engine.waitForCalls(2)
+        _ = try await audible.finish(samples: long + [Float](repeating: 0.05, count: 2_383))
+        XCTAssertEqual(engine.calls.last?.samples.count, long.count + 2_383)
+
+        // After a soft voice, the same level is a word and not room noise.
+        let soft = [Float](repeating: 0.02, count: 20 * 16_000) + pause
+        let softSession = BackgroundTranscriptionSession(engine: engine, language: "it")
+        softSession.append(soft, at: 0)
+        try await engine.waitForCalls(4)
+        _ = try await softSession.finish(samples: soft + [Float](repeating: 0.001, count: 2_383))
+        XCTAssertEqual(engine.calls.count, 5)
+    }
+
     func testEmptyRedecodeOfTheLastPhraseKeepsItsCommittedText() async throws {
         let engine = RecordingBackgroundEngine(mode: .emptyAfterFirst)
         let phrase = speech + pause
@@ -187,9 +214,18 @@ final class BackgroundTranscriptionTests: XCTestCase {
         }
     }
 
+    // Regression: 15 s without a pause suspended the background work for the rest of the
+    // dictation, so everything said afterwards was decoded only after stop.
+    func testALongStretchWithoutPausesIsDecodedAtTheNextPause() {
+        var segmenter = BackgroundPhraseSegmenter()
+        let stretch = [Float](repeating: 0.03, count: 16_000 * 40)
+        XCTAssertEqual(segmenter.append(stretch + pause + speech + pause), [stretch + pause, speech + pause])
+        XCTAssertFalse(segmenter.suspended)
+    }
+
     func testLongUninterruptedSpeechIsNotCutAndBackgroundMemoryIsBounded() {
         var segmenter = BackgroundPhraseSegmenter()
-        let longSpeech = [Float](repeating: 0.03, count: 16_000 * 20)
+        let longSpeech = [Float](repeating: 0.03, count: 16_000 * 61)
         XCTAssertTrue(segmenter.append(longSpeech).isEmpty)
         XCTAssertTrue(segmenter.suspended)
         XCTAssertTrue(segmenter.append(pause + speech + pause).isEmpty)
