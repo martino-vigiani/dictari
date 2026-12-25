@@ -7,7 +7,7 @@ final class MenuBarPresentationTests: XCTestCase {
         XCTAssertNil(presentation.status)
         XCTAssertEqual(
             presentation.visibleItemOrder,
-            [.primary, .copy, .profile, .settings, .quit]
+            [.primary, .copy, .paste, .profile, .settings, .quit]
         )
     }
 
@@ -59,6 +59,19 @@ final class MenuBarPresentationTests: XCTestCase {
         XCTAssertLessThanOrEqual(presentation.copy.preview?.count ?? .max, 47)
     }
 
+    func testPasteNeedsATranscriptAndNoRunningDictation() {
+        XCTAssertFalse(makePresentation().paste.isEnabled)
+        XCTAssertTrue(makePresentation(transcript: "text").paste.isEnabled)
+        XCTAssertFalse(makePresentation(state: .listening, feedback: .listening, transcript: "text").paste.isEnabled)
+        XCTAssertFalse(makePresentation(state: .transcribing, feedback: .transcribing, transcript: "text").paste.isEnabled)
+        XCTAssertTrue(makePresentation(isMediaBusy: true, transcript: "text").paste.isEnabled)
+    }
+
+    func testPasteShowsItsShortcutOnlyWhenOneIsArmed() {
+        XCTAssertNil(makePresentation().paste.shortcut)
+        XCTAssertEqual(makePresentation(pasteShortcut: "⌃⌘V").paste.shortcut, "⌃⌘V")
+    }
+
     func testSelectedProfileIsMarkedAndCustomBoundaryIsClamped() {
         let profiles = [
             MenuBarPresentation.ProfileInput(id: "standard", name: "Default"),
@@ -83,7 +96,7 @@ final class MenuBarPresentationTests: XCTestCase {
         let presentation = makePresentation(updatesVisible: true, updatesEnabled: false)
         XCTAssertEqual(
             presentation.visibleItemOrder,
-            [.primary, .copy, .profile, .settings, .updates, .quit]
+            [.primary, .copy, .paste, .profile, .settings, .updates, .quit]
         )
         XCTAssertFalse(presentation.updatesEnabled)
     }
@@ -93,6 +106,7 @@ final class MenuBarPresentationTests: XCTestCase {
         feedback: AppFeedbackPresentation = .ready,
         isMediaBusy: Bool = false,
         transcript: String = "",
+        pasteShortcut: String? = nil,
         profiles: [MenuBarPresentation.ProfileInput] = [
             .init(id: "standard", name: "Default"),
             .init(id: "code", name: "Code")
@@ -113,6 +127,7 @@ final class MenuBarPresentationTests: XCTestCase {
             activeProfileID: activeProfileID,
             activeProfileName: activeProfileName,
             transcript: transcript,
+            pasteShortcut: pasteShortcut,
             updatesVisible: updatesVisible,
             updatesEnabled: updatesEnabled
         ))

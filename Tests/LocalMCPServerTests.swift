@@ -54,8 +54,8 @@ final class LocalMCPServerTests: XCTestCase {
 
         let listed = try request(method: "tools/list")
         let tools = try XCTUnwrap((listed["result"] as? [String: Any])?["tools"] as? [[String: Any]])
-        XCTAssertEqual(tools.count, 9)
-        XCTAssertEqual(Set(tools.compactMap { $0["name"] as? String }).count, 9)
+        XCTAssertEqual(tools.count, MCPToolCatalog.tools.count)
+        XCTAssertEqual(Set(tools.compactMap { $0["name"] as? String }).count, 10)
     }
 
     func testDisabledScopesFailClosedWhileCapabilitiesRemainReadable() throws {
@@ -101,7 +101,6 @@ final class LocalMCPServerTests: XCTestCase {
         let proposal = try JSONDecoder().decode(AgentVocabularyProposal.self, from: Data(contentsOf: files[0]))
         XCTAssertEqual(proposal.word, "Martino")
         XCTAssertEqual(proposal.status, "pending")
-        XCTAssertNotNil(proposal.idempotencyKey)
     }
 
     func testHTTPRouteAllowsLoopbackClientsAndRejectsBrowserOrigins() throws {
@@ -158,11 +157,11 @@ final class LocalMCPServerTests: XCTestCase {
     // Regression: anything but a full internet date-time was silently ignored, so "since
     // 2026-05-09" returned the whole history as if no limit had been asked for.
     func testDateLimitsAcceptPlainDatesAndRejectUnreadableOnes() throws {
-        // The two entries are on 2026-04-27 and 2026-05-09 UTC.
+        // The two entries are on 2026-04-27 (a failure) and 2026-05-09 UTC.
         XCTAssertEqual(try call("search_transcripts", arguments: ["since": "2026-05-04"])["total"] as? Int, 1)
-        XCTAssertEqual(try call("search_transcripts", arguments: ["until": "2026-05-04"])["total"] as? Int, 1)
+        XCTAssertEqual(try call("search_transcripts", arguments: ["until": "2026-05-04", "status": "all"])["total"] as? Int, 1)
         XCTAssertEqual(try call("get_statistics", arguments: ["since": "2026-05-20"])["sessions"] as? Int, 0)
-        XCTAssertEqual(try call("search_transcripts", arguments: ["since": ""])["total"] as? Int, 2)
+        XCTAssertEqual(try call("search_transcripts", arguments: ["since": "", "status": "all"])["total"] as? Int, 2)
 
         for value in ["last week", "2026-13-40"] {
             let response = try request(method: "tools/call", parameters: [
@@ -175,8 +174,14 @@ final class LocalMCPServerTests: XCTestCase {
 
     func testDateFormats() throws {
         let rome = try XCTUnwrap(TimeZone(identifier: "Europe/Rome"))
+        func span(_ string: String, in timeZone: TimeZone) -> (start: Date, end: Date)? {
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = timeZone
+            return MCPArguments.parse(string, calendar: calendar)
+        }
         func seconds(_ string: String, endOfDay: Bool = false) -> TimeInterval? {
-            LocalMCPService.date(from: string, endOfDay: endOfDay, timeZone: rome)?.timeIntervalSince1970
+            let span = span(string, in: rome)
+            return (endOfDay ? span?.end : span?.start)?.timeIntervalSince1970
         }
         let noonUTC: TimeInterval = 1_780_315_200 // 2026-06-01T12:00:00Z
         XCTAssertEqual(seconds("2026-06-01T12:00:00Z"), noonUTC)
@@ -192,7 +197,7 @@ final class LocalMCPServerTests: XCTestCase {
 
         // Midnight does not exist on this day in Cairo: clocks go from 00:00 to 01:00.
         let cairo = try XCTUnwrap(TimeZone(identifier: "Africa/Cairo"))
-        let start = LocalMCPService.date(from: "2026-04-24", endOfDay: false, timeZone: cairo)
+        let start = span("2026-04-24", in: cairo)?.start
         XCTAssertEqual(start?.timeIntervalSince1970, 1_776_981_600) // 2026-04-23T22:00:00Z
     }
 
@@ -213,6 +218,98 @@ final class LocalMCPServerTests: XCTestCase {
         let content = try XCTUnwrap(result["content"] as? [[String: Any]])
         let text = try XCTUnwrap(content.first?["text"] as? String)
         return try XCTUnwrap(JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
+    }
+}
+
+/// Opens a real loopback port, one the system hands out and never Dictari's own.
+final class LocalMCPListenerTests: XCTestCase {
+    /// Regression: Settings said "Listening" while another program held the port, and Dictari
+    /// never tried again.
+    func testATakenPortIsReportedAndOpensOnceItIsFree() async throws {
+        let (port, socket) = try occupiedLoopbackPort()
+        let unavailable = expectation(description: "the taken port is reported")
+        let listening = expectation(description: "the freed port opens")
+        let server = LocalMCPServer(root: FileManager.default.temporaryDirectory, port: port)
+        server.onStateChange = { $0 ? listening.fulfill() : unavailable.fulfill() }
+        defer { server.stop() }
+
+        server.start(token: "token")
+        await fulfillment(of: [unavailable], timeout: 10)
+
+        close(socket)
+        server.start(token: "token")
+        await fulfillment(of: [listening], timeout: 10)
+    }
+
+    /// Giving up on a connection makes its pending read fail, and that must not put it back among
+    /// the open ones: after sixteen, Dictari would refuse every agent until it was restarted.
+    func testAbandonedConnectionsFreeTheirPlaces() async throws {
+        let (port, socket) = try occupiedLoopbackPort()
+        close(socket)
+        let listening = expectation(description: "listening")
+        let server = LocalMCPServer(root: FileManager.default.temporaryDirectory, port: port, requestDeadline: 0.5)
+        server.onStateChange = { if $0 { listening.fulfill() } }
+        defer { server.stop() }
+        server.start(token: "token")
+        await fulfillment(of: [listening], timeout: 10)
+
+        for _ in 0..<2 {
+            // An incomplete request each, then silence.
+            let idle = (0..<LocalMCPServer.maximumConnections).map { _ in connectedSocket(to: port, sending: "POST /mcp HTTP/1.1\r\n") }
+            defer { idle.forEach { close($0) } }
+            for descriptor in idle { XCTAssertEqual(reply(from: descriptor), "", "Given up on without an answer") }
+        }
+        try await Task.sleep(for: .milliseconds(300))
+        let last = connectedSocket(to: port, sending: "GET /health HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\nAuthorization: Bearer token\r\n\r\n")
+        defer { close(last) }
+        XCTAssertTrue(reply(from: last).hasPrefix("HTTP/1.1 200"))
+    }
+
+    private func connectedSocket(to port: UInt16, sending text: String) -> Int32 {
+        let descriptor = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+        var on: Int32 = 1, patience = timeval(tv_sec: 10, tv_usec: 0)
+        setsockopt(descriptor, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+        setsockopt(descriptor, SOL_SOCKET, SO_RCVTIMEO, &patience, socklen_t(MemoryLayout<timeval>.size))
+        var address = sockaddr_in()
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_addr.s_addr = inet_addr("127.0.0.1")
+        address.sin_port = port.bigEndian
+        let result = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                connect(descriptor, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        XCTAssertEqual(result, 0)
+        _ = text.withCString { send(descriptor, $0, strlen($0), 0) }
+        return descriptor
+    }
+
+    /// Everything the server sends until it closes.
+    private func reply(from descriptor: Int32) -> String {
+        var bytes: [UInt8] = [], buffer = [UInt8](repeating: 0, count: 4_096)
+        while case let count = recv(descriptor, &buffer, buffer.count, 0), count > 0 { bytes += buffer.prefix(count) }
+        return String(decoding: bytes, as: UTF8.self)
+    }
+
+    func testRetriesSlowDownButNeverStop() {
+        XCTAssertEqual((1...7).map(LocalMCPServer.retryDelay(afterFailures:)), [2, 4, 8, 16, 32, 60, 60])
+        XCTAssertEqual(LocalMCPServer.retryDelay(afterFailures: 100_000), 60)
+    }
+
+    private func occupiedLoopbackPort() throws -> (port: UInt16, socket: Int32) {
+        let descriptor = socket(AF_INET, SOCK_STREAM, 0)
+        var address = sockaddr_in()
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_addr.s_addr = inet_addr("127.0.0.1")
+        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+        let bound = withUnsafeMutablePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.bind(descriptor, $0, length) == 0 && listen(descriptor, 1) == 0
+                    && getsockname(descriptor, $0, &length) == 0
+            }
+        }
+        try XCTSkipUnless(bound, "no loopback port available")
+        return (UInt16(bigEndian: address.sin_port), descriptor)
     }
 }
 

@@ -9,6 +9,7 @@ struct AIAgentsSettingsView: View {
     /// Which client's setup snippet is showing. Nine stacked code blocks read as a wall; one
     /// picked from a menu reads as an instruction.
     @State private var selectedClient = AgentClient.claudeCode.rawValue
+    @State private var lexicon = SpellingLexicon()
 
     private var accessEnabled: Bool { app.settings.data.mcpEnabled ?? false }
 
@@ -18,6 +19,9 @@ struct AIAgentsSettingsView: View {
             title: "AI Agents",
             subtitle: "Let AI agents on this Mac search the Dictari data you choose."
         ) {
+            // Something to decide comes before the switches; with nothing waiting it goes back below.
+            if !proposals.pending.isEmpty { proposalsCard.settingsSearchAnchor("agents.pending") }
+
             SettingsCard(title: "Data access") {
                 SettingsRow("Allow AI agent access", sublabel: "Agents can read only the categories turned on below.") {
                     Toggle("", isOn: optionalBinding($settings.data.mcpEnabled)).labelsHidden().toggleStyle(MonoToggleStyle())
@@ -41,14 +45,19 @@ struct AIAgentsSettingsView: View {
             }
 
             privacyNotice.settingsSearchAnchor("agents.privacy")
-            proposalsCard.settingsSearchAnchor("agents.pending")
+            if proposals.pending.isEmpty { proposalsCard.settingsSearchAnchor("agents.pending") }
             connectionCard.settingsSearchAnchor("agents.connect")
         }
         .onAppear { proposals.refresh() }
-        // The coordinator opens or closes the loopback listener on this push.
-        .onChange(of: LocalMCPServer.shouldListen(settings.data)) { app.applySettings() }
+        // Proposals are written while the user is in the agent's window: show them on the way back.
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            proposals.refresh()
+        }
+        // On this push the coordinator opens or closes the loopback listener and tells it which
+        // categories it may serve.
+        .onChange(of: LocalMCPService.scopes(for: settings.data)) { app.applySettings() }
         .confirmationDialog(
-            "Delete \u{201C}\(confirmingDelete?.word ?? "")\u{201D} from Vocabulary?",
+            "Delete \u{201C}\(confirmingDelete.map(affectedWord) ?? "")\u{201D} from Vocabulary?",
             isPresented: Binding(
                 get: { confirmingDelete != nil },
                 set: { if !$0 { confirmingDelete = nil } }
@@ -158,17 +167,25 @@ struct AIAgentsSettingsView: View {
         .help("Check for new proposals")
     }
 
+    /// The word whose entry will change. Never `proposal.word` for an existing entry: that is only
+    /// what the agent says, and approval acts on the target ID (see `AgentProposalReview`).
+    private func affectedWord(_ proposal: AgentVocabularyProposal) -> String {
+        AgentProposalReview(proposal, terms: app.vocabulary.terms).term?.text ?? proposal.word
+    }
+
     private func proposalRow(_ proposal: AgentVocabularyProposal) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let review = AgentProposalReview(proposal, terms: app.vocabulary.terms)
+        let isGone = proposal.action != "add" && review.term == nil
+        return VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("\(Text(actionLabel(proposal.action)).foregroundStyle(Mono.secondaryText)) \(Text(verbatim: "\u{201C}" + proposal.word + "\u{201D}").fontWeight(.semibold))",
+                    Text("\(Text(actionLabel(proposal.action)).foregroundStyle(Mono.secondaryText)) \(Text(verbatim: "\u{201C}" + (review.term?.text ?? proposal.word) + "\u{201D}").fontWeight(.semibold))",
                          comment: "Agent proposal: the action (Add, Update, Delete), then the quoted word")
                         .font(Typo.body)
                         .foregroundStyle(Mono.primaryText)
                         .textSelection(.enabled)
-                    if !proposal.alternatives.isEmpty {
-                        Text("Alternatives: \(proposal.alternatives.joined(separator: ", "))",
+                    if !review.additions.isEmpty {
+                        Text("Alternatives: \(review.additions.joined(separator: ", "))",
                              comment: "Agent proposal: alternative spellings of the word")
                             .font(Typo.secondary)
                             .foregroundStyle(Mono.secondaryText)
@@ -193,7 +210,21 @@ struct AIAgentsSettingsView: View {
                         }
                     }
                     .buttonStyle(MonoActionButtonStyle(.primary, size: .small))
+                    .disabled(!review.canApprove && !review.isApplied)
                 }
+            }
+
+            if isGone, !review.isApplied {
+                proposalNote(String(localized: "The vocabulary entry no longer exists. Refresh the proposal in your agent.",
+                                    comment: "Error applying an AI agent's vocabulary proposal"))
+            }
+            ForEach(review.refused, id: \.phrase) { refusal in
+                proposalNote("\u{201C}\(refusal.phrase)\u{201D}: \(refusal.issue.message)")
+            }
+            ForEach(review.additions.filter(isOrdinary), id: \.self) { phrase in
+                proposalNote("\u{201C}\(phrase)\u{201D}: " + String(
+                    localized: "This is also an ordinary word. Approving it changes it everywhere you say it.",
+                    comment: "Agent proposal: warning under an alternative that a spelling dictionary knows"))
             }
 
             let entries = Array(evidence(for: proposal).prefix(3))
@@ -203,7 +234,7 @@ struct AIAgentsSettingsView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(verbatim: "\(entry.appName ?? String(localized: "Unknown app")) \u{00B7} \(entry.date.formatted(date: .abbreviated, time: .shortened))")
                                 .foregroundStyle(Mono.tertiaryText)
-                            Text(String(entry.text.prefix(140)))
+                            Text(excerpt(of: entry, for: proposal))
                                 .foregroundStyle(Mono.secondaryText)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
@@ -257,6 +288,7 @@ struct AIAgentsSettingsView: View {
             }
             .monoAnimation(Motion.reveal, value: app.localMCPToken != nil)
             .monoAnimation(Motion.swap, value: app.localMCPListening)
+            .monoAnimation(Motion.swap, value: app.localMCPPortUnavailable)
         }
     }
 
@@ -281,6 +313,12 @@ struct AIAgentsSettingsView: View {
             }
             .accessibilityElement(children: .combine)
             .accessibilityLabel("Local MCP address: \(LocalMCPServer.endpoint.absoluteString)")
+            .transition(.opacity)
+        } else if app.localMCPPortUnavailable {
+            SettingsNotice(
+                "Not listening: another app may be using the local address. Dictari keeps trying.",
+                systemImage: "exclamationmark.triangle"
+            )
             .transition(.opacity)
         } else {
             SettingsNotice(
@@ -353,6 +391,27 @@ struct AIAgentsSettingsView: View {
         }
     }
 
+    private func proposalNote(_ text: String) -> some View {
+        Label {
+            Text(text).fixedSize(horizontal: false, vertical: true)
+        } icon: {
+            Image(systemName: "exclamationmark.triangle").accessibilityHidden(true)
+        }
+        .font(Typo.secondary)
+        .foregroundStyle(Mono.secondaryText)
+    }
+
+    private func isOrdinary(_ phrase: String) -> Bool {
+        let words = VocabularySuggestions.key(phrase).split(separator: " ").map(String.init)
+        return !words.isEmpty && words.allSatisfy(lexicon.isKnownWord)
+    }
+
+    /// The part of the dictation that shows the mistake, not its first line.
+    private func excerpt(of entry: HistoryEntry, for proposal: AgentVocabularyProposal) -> String {
+        let phrase = (proposal.alternatives + [proposal.word]).first { MishearingReport.range(of: $0, in: entry.text) != nil }
+        return MishearingReport.excerpt(of: phrase ?? "", in: entry.text, margin: 65)
+    }
+
     private func evidence(for proposal: AgentVocabularyProposal) -> [HistoryEntry] {
         let ids = Set(proposal.evidenceTranscriptIDs.compactMap(UUID.init(uuidString:)))
         return app.history.entries.filter { ids.contains($0.id) }
@@ -363,8 +422,12 @@ struct AIAgentsSettingsView: View {
 
 /// The clients Dictari ships a setup snippet for. The snippets are the same strings the page
 /// has always offered; only the presentation moved from a stacked list to a menu.
+///
+/// Claude Desktop is missing on purpose: its configuration file takes only `command` entries, a
+/// `url` entry has been reported to make it drop the user's other servers at launch, and its
+/// custom connectors call from Anthropic's cloud, which cannot reach this Mac.
 private enum AgentClient: String, CaseIterable, Identifiable {
-    case codex, claudeCode, claudeDesktop, gemini, openCode1, openCode2, cursor, vsCode
+    case codex, claudeCode, gemini, openCode1, openCode2, cursor, vsCode
 
     var id: String { rawValue }
 
@@ -372,7 +435,6 @@ private enum AgentClient: String, CaseIterable, Identifiable {
         switch self {
         case .codex: "Codex"
         case .claudeCode: "Claude Code"
-        case .claudeDesktop: "Claude Desktop"
         case .gemini: "Gemini CLI"
         case .openCode1: "OpenCode 1.x"
         case .openCode2: "OpenCode 2.x"
@@ -384,7 +446,7 @@ private enum AgentClient: String, CaseIterable, Identifiable {
     var logo: String {
         switch self {
         case .codex: "AgentCodex"
-        case .claudeCode, .claudeDesktop: "AgentClaude"
+        case .claudeCode: "AgentClaude"
         case .gemini: "AgentGemini"
         case .openCode1, .openCode2: "AgentOpenCode"
         case .cursor: "AgentCursor"
@@ -398,8 +460,6 @@ private enum AgentClient: String, CaseIterable, Identifiable {
             "[mcp_servers.dictari]\nurl = \"\(url)\"\nhttp_headers = { Authorization = \"\(auth)\" }"
         case .claudeCode:
             "claude mcp add --transport http --scope user dictari \(url) --header \"Authorization: \(auth)\""
-        case .claudeDesktop:
-            "{\"mcpServers\":{\"dictari\":{\"type\":\"http\",\"url\":\"\(url)\",\"headers\":{\"Authorization\":\"\(auth)\"}}}}"
         case .gemini:
             "gemini mcp add --transport http --header \"Authorization: \(auth)\" dictari \(url)"
         case .openCode1:

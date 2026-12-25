@@ -279,6 +279,8 @@ final class HistoryStore {
     private(set) var loadWarning: String?
     @ObservationIgnored private var savingBlocked = false
     @ObservationIgnored private var blockedMutation = false
+    /// The entry whose correction is being written: retention leaves it alone until that is done.
+    @ObservationIgnored var entryBeingCorrected: UUID?
     @ObservationIgnored private let persistence: DebouncedJSONPersistence<[HistoryEntry]>
 
     init(
@@ -324,12 +326,17 @@ final class HistoryStore {
         save()
     }
 
-    func purge(retentionMinutes: Int) {
+    /// Runs at launch, after each dictation and on `HistoryRetentionTimer`, so it must not touch
+    /// `entries` (and redraw every view of it) when nothing has expired.
+    func purge(retentionMinutes: Int, now: Date = Date()) {
         guard retentionMinutes > 0 else { return }
-        let cutoff = Date().addingTimeInterval(-Double(retentionMinutes) * 60)
-        let before = entries.count
-        entries.removeAll { $0.date < cutoff }
-        if entries.count != before { save() }
+        let kept = entries.filter {
+            $0.id == entryBeingCorrected
+                || !HistoryRetentionPolicy.isExpired($0, retentionMinutes: retentionMinutes, now: now)
+        }
+        guard kept.count != entries.count else { return }
+        entries = kept
+        save()
     }
 
     private func load() {
@@ -553,9 +560,9 @@ enum Stats {
         let appCounts = Dictionary(grouping: scoped.compactMap(\.appName), by: { $0 }).mapValues(\.count)
         m.mostUsedApp = appCounts.max(by: { $0.value < $1.value })?.key
 
-        // Streaks + chart buckets
+        // Streaks count every day of use, whatever range the chart shows.
         let cal = calendar
-        let days = Set(scoped.map { cal.startOfDay(for: $0.date) })
+        let days = Set(entries.lazy.filter { !$0.isFailure && $0.date <= now }.map { cal.startOfDay(for: $0.date) })
         m.longestStreakDays = longestStreak(days: days, cal: cal)
         m.currentStreakDays = currentStreak(days: days, cal: cal, now: now)
 
@@ -571,6 +578,10 @@ enum Stats {
     private static func currentStreak(days: Set<Date>, cal: Calendar, now: Date) -> Int {
         var streak = 0
         var cursor = cal.startOfDay(for: now)
+        // Before the first dictation of the day, yesterday's streak is still standing.
+        if !days.contains(cursor), let yesterday = cal.date(byAdding: .day, value: -1, to: cursor) {
+            cursor = yesterday
+        }
         while days.contains(cursor) {
             streak += 1
             guard let prev = cal.date(byAdding: .day, value: -1, to: cursor) else { break }

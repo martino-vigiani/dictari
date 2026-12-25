@@ -151,6 +151,9 @@ final actor ParakeetEngine: TranscriptionEngine {
     // The same warm multilingual model decodes completed phrases without a second model.
     nonisolated var supportsBackgroundTranscription: Bool { true }
 
+    /// FluidAudio throws below this.
+    nonisolated var minimumSamples: Int { BackgroundTranscriptionSession.minimumDecodeSamples }
+
     // MARK: - Streaming
 
     /// Parakeet is the engine that can afford this. It is a transducer — a decode of 5 s of
@@ -199,13 +202,8 @@ final actor ParakeetEngine: TranscriptionEngine {
                 seedDirectory: ModelFiles.sharedFluidAudioParakeetDirectory(for: variant),
                 progress: { p in progress(min(max(p, 0), 1) * 0.9) }
             )
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch let error as URLError {
-            // Its code, not its translated text, tells a network failure from the rest.
-            throw error
         } catch {
-            throw TranscriptionError.modelUnavailable(error.localizedDescription)
+            throw TranscriptionError.fetchingModel(error)
         }
         try Task.checkCancellation()
 
@@ -253,7 +251,7 @@ final actor ParakeetEngine: TranscriptionEngine {
         progress(1)
     }
 
-    /// Mirrors FluidAudio 0.17.7's v3-family/default-compute path without its cache-recovery
+    /// Mirrors FluidAudio 0.18.8's v3-family/default-compute path without its cache-recovery
     /// wrapper. The four names, compute units and vocabulary parsing match AsrModels.load():
     /// v3 (int8 precision) and Ultra both ship Preprocessor, Encoder, Decoder and
     /// JointDecisionv3 under the same file names.

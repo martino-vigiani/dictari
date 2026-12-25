@@ -7,6 +7,7 @@
 //     so caches from earlier releases, and WhisperKit's own local loader, still line up.
 //   • Parakeet lives in <Models>/parakeet-tdt-0.6b-v3. FluidAudio's shared cache in
 //     ~/Library/Application Support/FluidAudio/Models is only ever *read* (a one-time seed).
+//   • Cohere Nano lives in <Models>/cohere-transcribe-2.0-nano.
 
 import CryptoKit
 import Foundation
@@ -368,6 +369,13 @@ enum ModelFiles {
         AsrModels.defaultCacheDirectory(for: parakeetVersion(for: variant))
     }
 
+    /// Key of Cohere Nano's entry in ModelIntegrityManifest.json.
+    static let cohereManifestModelID = "cohere-transcribe-2.0-nano-coreml"
+
+    static var cohereDirectory: URL {
+        AppPaths.models.appendingPathComponent("cohere-transcribe-2.0-nano", isDirectory: true)
+    }
+
     // MARK: - Cached status (what SwiftUI bodies should read)
 
     /// `isDownloaded`/`sizeBytes` below walk the whole models tree — milliseconds of
@@ -397,31 +405,17 @@ enum ModelFiles {
     static func isDownloaded(_ desc: ModelDescriptor) -> Bool {
         switch desc.backend {
         case .whisperKit:
-            guard let folder = location(forVariant: desc.whisperKitName) else { return false }
-            guard isComplete(folder), hasEveryListedFile(modelID: desc.whisperKitName, directory: folder)
-            else { return false }
+            guard isDownloaded(desc.whisperKitName) else { return false }
             // The tokenizer is downloaded last and nothing loads without it.
             guard let tokenizer = whisperTokenizer(forVariant: desc.whisperKitName) else { return true }
-            return hasEveryListedFile(modelID: tokenizer.modelID, directory: tokenizer.directory)
+            return isComplete(tokenizer.directory, files: manifestFiles[tokenizer.modelID])
         case .parakeet:
             let variant = desc.parakeetVariant ?? .v3
             let folder = parakeetDirectory(for: variant)
             return AsrModels.modelsExist(at: folder, version: parakeetVersion(for: variant))
-                && hasEveryListedFile(modelID: variant.manifestModelID, directory: folder)
-        }
-    }
-
-    /// Presence and size of every file in the manifest, without hashing: an interrupted download
-    /// leaves complete files behind on purpose and must not pass for an installed model.
-    static func hasEveryListedFile(
-        modelID: String, directory: URL, manifestData: Data? = nil
-    ) -> Bool {
-        guard let manifest = try? manifestData ?? bundledManifestData(),
-              let model = try? validatedModel(modelID: modelID, manifestData: manifest) else { return true }
-        return model.files.allSatisfy { file in
-            let values = try? directory.appendingPathComponent(file.path)
-                .resourceValues(forKeys: [.fileSizeKey])
-            return values?.fileSize.map(Int64.init) == file.size
+                && isComplete(folder, files: manifestFiles[variant.manifestModelID])
+        case .cohere:
+            return isComplete(cohereDirectory, files: manifestFiles[cohereManifestModelID])
         }
     }
 
@@ -432,6 +426,8 @@ enum ModelFiles {
             return sizeBytes(desc.whisperKitName)
         case .parakeet:
             return directorySize(parakeetDirectory(for: desc.parakeetVariant ?? .v3))
+        case .cohere:
+            return directorySize(cohereDirectory)
         }
     }
 
@@ -442,6 +438,8 @@ enum ModelFiles {
             delete(desc.whisperKitName)
         case .parakeet:
             try? FileManager.default.removeItem(at: parakeetDirectory(for: desc.parakeetVariant ?? .v3))
+        case .cohere:
+            try? FileManager.default.removeItem(at: cohereDirectory)
         }
     }
 
@@ -487,15 +485,33 @@ enum ModelFiles {
 
     /// A WhisperKit variant counts as downloaded only when its compiled models are *complete*.
     ///
-    /// The folder appearing is not the same as the download finishing: an interrupted transfer
-    /// leaves the variant directory in place with the `.mlmodelc` bundles half written — the
-    /// `.mil` graph present, the weights and `coremldata.bin` missing. Existence alone reported
-    /// that as ready, so the Models screen offered a 1.5 GB model as downloaded, said it took
-    /// 8 MB on disk, and handed the user a "Use" button that could only fail at load time.
-    /// CoreML cannot open an `.mlmodelc` without its `coremldata.bin`, which makes that file
-    /// the honest completion marker.
-    /// True when every compiled sub-model under `url` carries its `coremldata.bin`.
-    private static func isComplete(_ url: URL) -> Bool {
+    /// The folder appearing is not the same as the download finishing, and neither is a bundle
+    /// carrying its `coremldata.bin`: files arrive one by one in manifest order, and that small
+    /// file precedes the 1.3 GB of encoder weights. A download cut by quitting was offered as
+    /// ready, with a "Use" button that could only fail or start the download again.
+    static func isDownloaded(_ variant: String, in root: URL = AppPaths.models) -> Bool {
+        guard let url = location(forVariant: variant, in: root) else { return false }
+        return isComplete(url, files: manifestFiles[variant])
+    }
+
+    /// The bundled manifest's files per model. Decoded once: `cachedStatus` is read from views.
+    private static let manifestFiles: [String: [IntegrityFile]] = {
+        guard let data = try? bundledManifestData(),
+              let manifest = try? JSONDecoder().decode(IntegrityManifest.self, from: data) else { return [:] }
+        return manifest.models.mapValues(\.files)
+    }()
+
+    /// True when every listed file is there at its listed size. Sizes only: warm-up checks the
+    /// hashes, and hashing 1.6 GB is no work for a settings row. Without a list, falls back to
+    /// every compiled sub-model carrying the `coremldata.bin` Core ML cannot open it without.
+    static func isComplete(_ url: URL, files: [IntegrityFile]?) -> Bool {
+        if let files {
+            return files.allSatisfy { file in
+                let values = try? url.appendingPathComponent(file.path)
+                    .resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+                return values?.isRegularFile == true && Int64(values?.fileSize ?? -1) == file.size
+            }
+        }
         let fm = FileManager.default
         guard let entries = try? fm.contentsOfDirectory(at: url, includingPropertiesForKeys: nil)
         else { return false }

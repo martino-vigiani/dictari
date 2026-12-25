@@ -37,7 +37,10 @@ final class MeetingEfficiencyTests: XCTestCase {
         library.resume(fixture.document, engine: engine, corrector: VocabularyCorrector(terms: []))
         await fulfillment(of: [completed], timeout: 10)
 
-        XCTAssertEqual(engine.receivedSamples, [samples])
+        let received = try XCTUnwrap(engine.receivedSamples.first)
+        XCTAssertEqual(engine.receivedSamples.count, 1)
+        XCTAssertEqual(Array(received.prefix(samples.count)), samples)
+        XCTAssertTrue(received.dropFirst(samples.count).allSatisfy { $0 == 0 }, "Only silence may be added")
         XCTAssertEqual(try fixture.archive.list().first?.segments[0].text, "Quiet speech")
         XCTAssertFalse(library.isBusy)
     }

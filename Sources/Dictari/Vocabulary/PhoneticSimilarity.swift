@@ -48,6 +48,26 @@ enum PhoneticSimilarity {
 
     // MARK: - Distance
 
+    /// An encoded word ready to be compared: every sound as its row in the cost table.
+    ///
+    /// A history scan makes millions of comparisons. With the costs in a dictionary keyed by pairs
+    /// of characters it took tens of seconds on a large history; table lookups on
+    /// small integers give the same numbers.
+    struct Sounds: Equatable, Sendable {
+        /// The symbol itself, so that two sounds outside the table are equal only to themselves.
+        fileprivate let symbols: [UInt32]
+        fileprivate let rows: [UInt8]
+        let weight: Double
+
+        init(_ sounds: [Character]) {
+            symbols = sounds.map(CostTable.symbol)
+            rows = symbols.map(CostTable.row)
+            weight = rows.reduce(0) { $0 + CostTable.shared.indel[Int($1)] } / 0.8
+        }
+
+        init(encoding normalized: String) { self.init(PhoneticSimilarity.encode(normalized)) }
+    }
+
     /// Weighted edit distance between two sound sequences.
     ///
     /// Costs, and why:
@@ -57,72 +77,108 @@ enum PhoneticSimilarity {
     ///   one a listener still recovers from;
     /// - consonant swapped within a sound family (`pairCost`) 0.25–0.5, otherwise 1.0;
     /// - vowel ↔ consonant 1.0, except the glides i/j and u/v.
-    static func distance(_ a: [Character], _ b: [Character]) -> Double {
-        if a == b { return 0 }
-        var previous = [Double](repeating: 0, count: b.count + 1)
-        for j in b.indices { previous[j + 1] = previous[j] + indelCost(b[j]) }
-        var current = previous
-        for i in a.indices {
-            current[0] = previous[0] + indelCost(a[i])
-            for j in b.indices {
-                current[j + 1] = min(previous[j + 1] + indelCost(a[i]),
-                                     current[j] + indelCost(b[j]),
-                                     previous[j] + substitutionCost(a[i], b[j]))
+    static func distance(_ a: Sounds, _ b: Sounds, limit: Double = .infinity) -> Double {
+        if a.symbols == b.symbols { return 0 }
+        let table = CostTable.shared
+        let count = b.symbols.count
+        return withUnsafeTemporaryAllocation(of: Double.self, capacity: 2 * (count + 1)) { cells in
+            var previous = 0, current = count + 1
+            cells[0] = 0
+            for j in 0..<count { cells[j + 1] = cells[j] + table.indel[Int(b.rows[j])] }
+            for i in a.symbols.indices {
+                let symbol = a.symbols[i], row = Int(a.rows[i])
+                let removal = table.indel[row]
+                cells[current] = cells[previous] + removal
+                var best = cells[current]
+                for j in 0..<count {
+                    let other = Int(b.rows[j])
+                    let swapped = symbol == b.symbols[j] ? 0 : table.substitution[row * CostTable.size + other]
+                    let cost = min(cells[previous + j + 1] + removal,
+                                   cells[current + j] + table.indel[other],
+                                   cells[previous + j] + swapped)
+                    cells[current + j + 1] = cost
+                    best = min(best, cost)
+                }
+                // Costs only grow from one row to the next, so the answer is already too far.
+                if best > limit { return .infinity }
+                swap(&previous, &current)
             }
-            swap(&previous, &current)
+            return cells[previous + count]
         }
-        return previous[b.count]
     }
 
-    /// How much identity a sequence carries: consonants 1, vowels 0.5. Turns an absolute
-    /// distance into a ratio, so "Codex" and "Sense Calibrator" share one threshold.
-    static func weight(_ sounds: [Character]) -> Double {
-        sounds.reduce(0) { $0 + indelCost($1) } / 0.8
-    }
+    static func distance(_ a: [Character], _ b: [Character]) -> Double { distance(Sounds(a), Sounds(b)) }
 
     /// Distance divided by the heavier side's weight: 0 is identical, about 0.1 is "vowel
     /// noise", about 0.25 is "one consonant slip plus vowel noise", above 0.4 is another word.
-    static func normalizedDistance(_ a: [Character], _ b: [Character]) -> Double {
-        let denominator = max(weight(a), weight(b))
+    /// Above `limit` the exact value does not matter to the caller and is reported as infinity.
+    static func normalizedDistance(_ a: Sounds, _ b: Sounds, limit: Double = .infinity) -> Double {
+        let denominator = max(a.weight, b.weight)
         guard denominator > 0 else { return a == b ? 0 : 1 }
-        return distance(a, b) / denominator
+        // The hair of slack keeps rounding from turning "exactly at the limit" into "beyond it".
+        return distance(a, b, limit: limit * denominator + 1e-9) / denominator
+    }
+
+    static func normalizedDistance(_ a: [Character], _ b: [Character]) -> Double {
+        normalizedDistance(Sounds(a), Sounds(b))
     }
 
     /// Whether two onsets are the same sound or the same family (`k`/`g`, `s`/`ʃ`), which the
     /// scan treats as "same first sound". Vowel onsets all count as one.
-    static func sameOnset(_ a: [Character], _ b: [Character]) -> Bool {
-        guard let x = a.first, let y = b.first else { return false }
+    static func sameOnset(_ a: Sounds, _ b: Sounds) -> Bool {
+        guard let x = a.symbols.first, let y = b.symbols.first else { return false }
         if x == y { return true }
-        if vowelSounds.contains(x) && vowelSounds.contains(y) { return true }
-        return (pairCost[pairKey(x, y)] ?? 1) <= 0.35
+        return CostTable.shared.substitution[Int(a.rows[0]) * CostTable.size + Int(b.rows[0])] <= 0.35
     }
 
     // MARK: - Cost table
-
-    private static let vowelSounds: Set<Character> = ["a", "e", "i", "o", "u"]
-
-    private static func indelCost(_ c: Character) -> Double {
-        if vowelSounds.contains(c) { return 0.4 }
-        if c == "j" { return 0.5 }
-        return 0.8
-    }
-
-    private static func substitutionCost(_ a: Character, _ b: Character) -> Double {
-        if a == b { return 0 }
-        if vowelSounds.contains(a) && vowelSounds.contains(b) { return 0.3 }
-        return pairCost[pairKey(a, b)] ?? 1.0
-    }
-
-    private static func pairKey(_ a: Character, _ b: Character) -> String {
-        a < b ? String([a, b]) : String([b, a])
-    }
 
     /// Sound families: voicing pairs, sibilants, nasals, liquids, and the letters the three
     /// languages read differently (soft c as s or tʃ, soft g as g or dʒ, th as t, d or f).
     /// Kept here, not in `SoundClasses`, because only the scan grades similarity; the
     /// corrector's loose pass matches classes exactly.
-    private static let pairCost: [String: Double] = {
-        let pairs: [(Character, Character, Double)] = [
+    private struct CostTable: Sendable {
+        private static let vowels = "aeiou"
+        /// Every sound that has a cost of its own; row 0 stands for all the others.
+        private static let known: [Character] = Array("aeioujpbtdkgfvszçʤʃθmnɲlʎr")
+        static let size = known.count + 1
+        static let shared = CostTable()
+
+        let indel: [Double]
+        let substitution: [Double]
+
+        private static let rowOfSymbol: [UInt32: UInt8] = Dictionary(
+            uniqueKeysWithValues: known.enumerated().map { (symbol($1), UInt8($0 + 1)) })
+
+        static func symbol(_ sound: Character) -> UInt32 {
+            // Precomposed, so that "ç" is one scalar however it was written. The rare character
+            // that still needs several gets a value outside Unicode.
+            let scalars = String(sound).precomposedStringWithCanonicalMapping.unicodeScalars
+            if scalars.count == 1, let only = scalars.first { return only.value }
+            return scalars.reduce(UInt32(0x811C_9DC5)) { ($0 ^ $1.value) &* 0x0100_0193 } | 0x8000_0000
+        }
+
+        static func row(_ symbol: UInt32) -> UInt8 { rowOfSymbol[symbol] ?? 0 }
+
+        private init() {
+            var indel = [Double](repeating: 0.8, count: Self.size)
+            var substitution = [Double](repeating: 1, count: Self.size * Self.size)
+            func set(_ a: Character, _ b: Character, _ cost: Double) {
+                let x = Int(Self.row(Self.symbol(a))), y = Int(Self.row(Self.symbol(b)))
+                substitution[x * Self.size + y] = cost
+                substitution[y * Self.size + x] = cost
+            }
+            for (a, b, cost) in Self.pairs { set(a, b, cost) }
+            for a in Self.vowels {
+                indel[Int(Self.row(Self.symbol(a)))] = 0.4
+                for b in Self.vowels { set(a, b, 0.3) }
+            }
+            indel[Int(Self.row(Self.symbol("j")))] = 0.5
+            self.indel = indel
+            self.substitution = substitution
+        }
+
+        private static let pairs: [(Character, Character, Double)] = [
             // voicing
             ("p", "b", 0.3), ("t", "d", 0.3), ("k", "g", 0.35), ("f", "v", 0.3), ("s", "z", 0.3),
             ("ç", "ʤ", 0.3),
@@ -140,8 +196,5 @@ enum PhoneticSimilarity {
             // glide
             ("j", "i", 0.3),
         ]
-        var table: [String: Double] = [:]
-        for (a, b, cost) in pairs { table[pairKey(a, b)] = cost }
-        return table
-    }()
+    }
 }

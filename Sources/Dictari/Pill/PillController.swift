@@ -257,7 +257,8 @@ final class PillController {
     private var isSuppressedBySettings: Bool {
         PillPresentationPolicy.suppressedBySettings(
             settingsForeground: settingsForeground,
-            state: coordinator.state
+            state: coordinator.state,
+            offerVisible: coordinator.pillOffer != nil
         )
     }
 
@@ -303,6 +304,10 @@ final class PillController {
             _ = coordinator.conversationPillLayout
             // The inserted-text receipt changes size without a state change of its own (setting, transcript).
             _ = coordinator.insertedTranscriptVisible
+            // Try again appears under a standing error once the model is back.
+            _ = coordinator.pillOffer
+            // The compact pill grows for its words while the state stays `.listening`.
+            _ = coordinator.showsNoSoundYet
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self else { return }
@@ -390,7 +395,8 @@ final class PillController {
             idleMenuExpanded: coordinator.pillExpanded, transcriptExpanded: coordinator.transcriptExpanded,
             conversation: coordinator.conversationPillLayout,
             insertedTranscript: coordinator.insertedTranscriptVisible,
-            writingVisible: coordinator.pillWritingVisible, writingExpanded: coordinator.pillWritingExpanded
+            writingVisible: coordinator.pillWritingVisible, writingExpanded: coordinator.pillWritingExpanded,
+            offer: coordinator.pillOffer, noSoundYet: coordinator.showsNoSoundYet
         )
     }
 
@@ -562,7 +568,8 @@ final class PillController {
             transcriptExpanded: coordinator.transcriptExpanded,
             writingVisible: coordinator.pillWritingVisible,
             pointerInsidePill: pointerInsidePill,
-            conversationCardVisible: coordinator.conversationPillLayout != .none
+            conversationCardVisible: coordinator.conversationPillLayout != .none,
+            offerVisible: coordinator.pillOffer != nil
         )
     }
 
@@ -655,9 +662,11 @@ final class PillController {
     /// Keep a frozen "Near Cursor" pill where the user found it, shifting it only as far as
     /// needed to keep its drawn content on screen after a size change.
     private func clampFrozenPanel(_ panel: NSPanel) {
-        let screen = panel.screen ?? targetScreen()
         let local = PillGeometry.visibleRect(size: visibleSize, position: .cursor)
         let drawn = local.offsetBy(dx: panel.frame.minX, dy: panel.frame.minY)
+        let screens = NSScreen.screens
+        let screen = PillGeometry.screenIndex(for: drawn, frames: screens.map(\.frame)).map { screens[$0] }
+            ?? targetScreen()
         let clamped = PillGeometry.clamp(drawn, into: screen.visibleFrame, margin: 6)
         guard clamped.origin != drawn.origin else { return }
         let origin = NSPoint(x: clamped.minX - local.minX, y: clamped.minY - local.minY)

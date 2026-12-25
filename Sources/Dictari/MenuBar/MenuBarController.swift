@@ -45,8 +45,12 @@ final class MenuBarController {
         guard statusItem == nil else { return }
         content.onAction = { [weak self] action in self?.perform(action) }
         content.onOpenChange = { [weak self] isOpen in
-            self?.isMenuOpen = isOpen
-            self?.render()
+            guard let self else { return }
+            self.isMenuOpen = isOpen
+            self.render()
+            // Opened over System Settings, no app has come to the front since the permission was
+            // granted there. An open menu is updated in place.
+            if isOpen, !self.coordinator.state.isActive { self.coordinator.refreshPermissions() }
         }
         reduceMotionObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
@@ -248,17 +252,11 @@ final class MenuBarController {
             builtInProfileCount: DictationProfile.allCases.count,
             activeProfileID: app.settings.data.activeDictationProfileID,
             activeProfileName: app.settings.data.activeDictationProfileName,
-            transcript: latestTranscript,
+            transcript: app.latestTranscript,
+            pasteShortcut: app.pasteLastShortcut?.displayString,
             updatesVisible: app.updater.isConfigured && app.updater.isEnabled,
             updatesEnabled: app.updater.canCheckForUpdates
         ))
-    }
-
-    private var latestTranscript: String {
-        if coordinator.lastTranscript.contains(where: { !$0.isWhitespace }) { return coordinator.lastTranscript }
-        return coordinator.history.entries.first {
-            !$0.isFailure && $0.text.contains(where: { !$0.isWhitespace })
-        }?.displayText ?? ""
     }
 
     private func perform(_ action: MenuBarMenu.Action) {
@@ -281,6 +279,13 @@ final class MenuBarController {
             let pasteboard = NSPasteboard.general
             pasteboard.clearContents()
             pasteboard.setString(text, forType: .string)
+        case .pasteLast:
+            // The menu never activates Dictari, so the app in front is still the one the user was
+            // in. But an open menu takes the keys, ⌘V included: wait until it has closed.
+            Task { [weak self] in
+                _ = await BoundedWait.until(within: .seconds(1)) { self?.isMenuOpen != true }
+                self?.coordinator.pasteLastDictation()
+            }
         case .settings: coordinator.openSettings()
         case .updates: coordinator.updater.checkForUpdates()
         case .quit: coordinator.quit()

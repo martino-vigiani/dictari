@@ -84,6 +84,64 @@ enum FocusVerdict: Equatable, Sendable {
     }
 }
 
+/// A cheap fingerprint of "how much text is here and where is the caret", used after a paste to
+/// tell whether it landed. An element may expose only one of the two.
+struct FieldSignature: Equatable, Sendable {
+    var characterCount: Int?
+    var selection: Selection?
+
+    struct Selection: Equatable, Sendable {
+        var location: Int
+        var length: Int
+    }
+}
+
+/// One look at the field after a paste.
+enum FieldReading: Equatable, Sendable {
+    case signature(FieldSignature)
+    /// The app did not answer in time: it is busy, and may not have handled ⌘V yet.
+    case noAnswer
+    /// The app answered that the element, or what we were watching on it, no longer exists.
+    case gone
+}
+
+/// What the looks after a paste add up to.
+enum PasteObservation: Equatable, Sendable {
+    /// The field changed: the text is in.
+    case confirmed
+    /// Web editors often rebuild the field after a paste, so its old handle stops answering.
+    /// That says nothing about the paste.
+    case unobservable
+    /// Readable to the end, and nothing changed.
+    case failed
+    /// Still busy at the end. ⌘V is queued in the app and will read whatever is on the clipboard
+    /// once it wakes, so the transcript has to stay there.
+    case stalled
+
+    /// Nil means "keep looking". A missing answer is never taken for a change: it once put the
+    /// old clipboard back just before a busy app got round to pasting it.
+    static func decide(
+        before: FieldSignature, now: FieldReading,
+        elapsed: Double, grace: Double, budget: Double
+    ) -> PasteObservation? {
+        switch now {
+        case .noAnswer:
+            return elapsed >= budget ? .stalled : nil
+        case .gone:
+            return elapsed >= grace ? .unobservable : nil
+        case .signature(let after):
+            // Compare only what was readable before the paste.
+            if let count = before.characterCount, let now = after.characterCount, now != count { return .confirmed }
+            if let selection = before.selection, let now = after.selection, now != selection { return .confirmed }
+            if before.characterCount != nil && after.characterCount == nil
+                || before.selection != nil && after.selection == nil {
+                return elapsed >= grace ? .unobservable : nil
+            }
+            return elapsed >= budget ? .failed : nil
+        }
+    }
+}
+
 /// A handle on a focused Accessibility element that can cross an isolation boundary.
 ///
 /// `@unchecked Sendable` is sound only because the wrapped `AXUIElement` is never touched outside
@@ -222,20 +280,29 @@ final class FocusInspector: Sendable {
         }
     }
 
-    /// A cheap fingerprint of "how much text is here and where is the caret", used after a paste
-    /// to tell whether it landed. `nil` when the element exposes neither. Never reads `AXValue`:
-    /// on a terminal that is the whole scrollback, built on the target app's main thread.
-    func signature(of focused: FocusedElement) async -> String? {
-        await run { Self.signature(of: focused.element) }
+    /// The field's fingerprint, or `nil` when the element exposes nothing to watch or did not
+    /// answer. Never reads `AXValue`: on a terminal that is the whole scrollback, built on the
+    /// target app's main thread.
+    func signature(of focused: FocusedElement) async -> FieldSignature? {
+        await run {
+            guard case .signature(let signature) = Self.read(focused.element) else { return nil }
+            return signature
+        }
     }
 
-    /// Polls until the signature changes or the deadline passes, in one queue hop.
-    func awaitChange(of focused: FocusedElement, from before: String, within seconds: Double) async -> Bool {
+    /// Polls until the paste shows up or can no longer be judged, in one queue hop. `grace` is
+    /// how long to keep looking at an element that stopped existing.
+    func observePaste(
+        in focused: FocusedElement, from before: FieldSignature, grace: Double, within budget: Double
+    ) async -> PasteObservation {
         await run {
-            let deadline = Date().addingTimeInterval(seconds)
+            let start = Date()
             while true {
-                if Self.signature(of: focused.element) != before { return true }
-                guard Date() < deadline else { return false }
+                let reading = Self.read(focused.element)
+                if let observation = PasteObservation.decide(
+                    before: before, now: reading, elapsed: Date().timeIntervalSince(start),
+                    grace: grace, budget: budget
+                ) { return observation }
                 usleep(15_000)
             }
         }
@@ -249,22 +316,27 @@ final class FocusInspector: Sendable {
             && settable.boolValue
     }
 
-    private static func signature(of element: AXUIElement) -> String? {
-        var parts: [String] = []
+    private static func read(_ element: AXUIElement) -> FieldReading {
+        var signature = FieldSignature()
         var count: CFTypeRef?
-        if AXUIElementCopyAttributeValue(element, kAXNumberOfCharactersAttribute as CFString, &count) == .success,
-           let n = count as? Int {
-            parts.append("n\(n)")
+        switch AXUIElementCopyAttributeValue(element, kAXNumberOfCharactersAttribute as CFString, &count) {
+        case .success: signature.characterCount = count as? Int
+        case .cannotComplete: return .noAnswer
+        default: break
         }
         var selection: CFTypeRef?
-        if AXUIElementCopyAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, &selection) == .success,
-           let selection, CFGetTypeID(selection) == AXValueGetTypeID() {
+        switch AXUIElementCopyAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, &selection) {
+        case .success:
             var range = CFRange()
-            if AXValueGetValue(selection as! AXValue, .cfRange, &range) {
-                parts.append("s\(range.location).\(range.length)")
+            if let selection, CFGetTypeID(selection) == AXValueGetTypeID(),
+               AXValueGetValue(selection as! AXValue, .cfRange, &range) {
+                signature.selection = .init(location: range.location, length: range.length)
             }
+        // Half an answer is none: the app got busy between the two questions.
+        case .cannotComplete: return .noAnswer
+        default: break
         }
-        return parts.isEmpty ? nil : parts.joined(separator: "|")
+        return signature == FieldSignature() ? .gone : .signature(signature)
     }
 
     /// Sets the process-wide AX messaging timeout once, from the inspector's own queue.

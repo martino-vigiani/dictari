@@ -37,6 +37,7 @@ final class HotkeyManager {
         case cancel = 2
         case revision = 3
         case conversation = 4
+        case pasteLast = 5
     }
 
     // MARK: Public API
@@ -58,6 +59,8 @@ final class HotkeyManager {
     /// routes, whatever the interaction mode. Holding a key for a whole conversation would
     /// defeat the mode.
     var onConversationActivate: (() -> Void)?
+    /// Fired when the Paste Last Dictation shortcut is pressed. Its release means nothing.
+    var onPasteLast: (() -> Void)?
     /// Fired on the release of the dictation (or correction) shortcut, only in `.pushToTalk` —
     /// or when the physical-key poll finds the key already up because the release never arrived.
     var onDeactivate: (() -> Void)?
@@ -74,6 +77,7 @@ final class HotkeyManager {
     private(set) var dictationShortcut: Shortcut = .defaultDictation
     private(set) var cancelShortcut: Shortcut = .escape
     private(set) var conversationShortcut: Shortcut?
+    private(set) var pasteLastShortcut: Shortcut?
 
     // Immutable scalar shared with Carbon's C callback; it carries no actor state.
     nonisolated fileprivate static let signature: OSType = 0x44494354 // "DICT"
@@ -83,10 +87,16 @@ final class HotkeyManager {
     private var pointerMonitor: Any?
     private var started = false
     private var dictating = false
+    /// Settings is recording a new shortcut. See `pause()`.
+    private var paused = false
+    private var registers: Bool { started && !paused }
 
     /// Shortcuts whose key is down, with the time of their last press. Used to tell an
     /// auto-repeat from a new press, and to know a release belongs to a press we routed.
     private var held: [Action: TimeInterval] = [:]
+
+    /// Whether a shortcut that push-to-talk listens to is down right now.
+    var isDictationKeyHeld: Bool { held[.dictation] != nil || held[.revision] != nil }
 
     init() {}
 
@@ -103,10 +113,10 @@ final class HotkeyManager {
         guard shortcut.isRegistrableGlobalHotkey() else { throw HotkeyError.unsafeShortcut }
         guard shortcut != dictationShortcut else { return }
         guard shortcut != cancelShortcut, shortcut != .revisionDictation,
-              shortcut != conversationShortcut else {
+              shortcut != conversationShortcut, shortcut != pasteLastShortcut else {
             throw HotkeyError.duplicateShortcut
         }
-        if started {
+        if registers {
             try register(shortcut, as: .dictation)
             setAvailability(true)
         }
@@ -120,10 +130,10 @@ final class HotkeyManager {
         }
         guard shortcut != cancelShortcut else { return }
         guard shortcut != dictationShortcut, shortcut != .revisionDictation,
-              shortcut != conversationShortcut else {
+              shortcut != conversationShortcut, shortcut != pasteLastShortcut else {
             throw HotkeyError.duplicateShortcut
         }
-        if started, dictating { try register(shortcut, as: .cancel) }
+        if registers, dictating { try register(shortcut, as: .cancel) }
         cancelShortcut = shortcut
     }
 
@@ -133,17 +143,34 @@ final class HotkeyManager {
     func setConversationShortcut(_ shortcut: Shortcut?) throws {
         if let shortcut,
            ConversationPolicy.validate(shortcut, dictation: dictationShortcut,
-                                       cancel: cancelShortcut) != nil {
+                                       cancel: cancelShortcut, pasteLast: pasteLastShortcut) != nil {
             throw HotkeyError.conversationShortcutUnavailable
         }
         // An earlier registration can have failed (another app held the combination); every
         // settings push retries it rather than leaving the mode silently dead until relaunch.
-        let retriesFailedRegistration = started && shortcut != nil && refs[.conversation] == nil
+        let retriesFailedRegistration = registers && shortcut != nil && refs[.conversation] == nil
         guard shortcut != conversationShortcut || retriesFailedRegistration else { return }
         unregister(.conversation)
         conversationShortcut = shortcut
-        if started, let shortcut {
+        if registers, let shortcut {
             try register(shortcut, as: .conversation)
+        }
+    }
+
+    /// Arms (or, with nil, disarms) the Paste Last Dictation shortcut. Checked and retried like
+    /// Conversation mode's.
+    func setPasteLastShortcut(_ shortcut: Shortcut?) throws {
+        if let shortcut,
+           let problem = PasteLastPolicy.validate(shortcut, dictation: dictationShortcut,
+                                                  cancel: cancelShortcut, conversation: conversationShortcut) {
+            throw problem == .unsafe ? HotkeyError.unsafeShortcut : HotkeyError.duplicateShortcut
+        }
+        let retriesFailedRegistration = registers && shortcut != nil && refs[.pasteLast] == nil
+        guard shortcut != pasteLastShortcut || retriesFailedRegistration else { return }
+        unregister(.pasteLast)
+        pasteLastShortcut = shortcut
+        if registers, let shortcut {
+            try register(shortcut, as: .pasteLast)
         }
     }
 
@@ -153,7 +180,7 @@ final class HotkeyManager {
     func setDictating(_ active: Bool) throws {
         guard active != dictating else { return }
         if active {
-            if started { try register(cancelShortcut, as: .cancel) }
+            if registers { try register(cancelShortcut, as: .cancel) }
             dictating = true
         } else {
             dictating = false
@@ -183,8 +210,8 @@ final class HotkeyManager {
     // MARK: Lifecycle
 
     /// Installs the Carbon handler and registers the shortcuts. Only the dictation shortcut is
-    /// required: if another app already holds ⌘⌥⇧Space or the conversation combination, those
-    /// stay unarmed and dictation still works. If the dictation combination itself is taken,
+    /// required: if another app already holds one of the other combinations, that one stays
+    /// unarmed and dictation still works. If the dictation combination itself is taken,
     /// this throws but stays started: calling it again, or choosing another shortcut, retries.
     func start() throws {
         if !started {
@@ -208,17 +235,30 @@ final class HotkeyManager {
             }
             started = true
             installOwnPointerObserver()
-            do { try register(.revisionDictation, as: .revision) } catch {
-                Self.log.notice("Dictate and Fix Mistakes shortcut not registered: \(error.localizedDescription, privacy: .public)")
-            }
-            if let conversationShortcut {
-                do { try register(conversationShortcut, as: .conversation) } catch {
-                    // Left unarmed; the next settings push retries it.
-                    Self.log.notice("conversation shortcut not registered: \(error.localizedDescription, privacy: .public)")
-                }
-            }
-            if dictating { try? register(cancelShortcut, as: .cancel) }
+            registerOptionalShortcuts()
         }
+        try registerDictationShortcut()
+    }
+
+    private func registerOptionalShortcuts() {
+        do { try register(.revisionDictation, as: .revision) } catch {
+            Self.log.notice("Dictate and Fix Mistakes shortcut not registered: \(error.localizedDescription, privacy: .public)")
+        }
+        if let conversationShortcut {
+            do { try register(conversationShortcut, as: .conversation) } catch {
+                // Left unarmed; the next settings push retries it.
+                Self.log.notice("conversation shortcut not registered: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+        if let pasteLastShortcut {
+            do { try register(pasteLastShortcut, as: .pasteLast) } catch {
+                Self.log.notice("paste last shortcut not registered: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+        if dictating { try? register(cancelShortcut, as: .cancel) }
+    }
+
+    private func registerDictationShortcut() throws {
         guard refs[.dictation] == nil else { return }
         do {
             try register(dictationShortcut, as: .dictation)
@@ -229,7 +269,25 @@ final class HotkeyManager {
         }
     }
 
+    /// Lets go of every combination while Settings records a new shortcut: macOS gives a registered
+    /// one to its action, so the recorder would never see it and a dictation would start instead.
+    func pause() {
+        guard !paused else { return }
+        paused = true
+        for action in Action.allCases { unregister(action) }
+    }
+
+    func resume() {
+        guard paused else { return }
+        paused = false
+        guard started else { return }
+        registerOptionalShortcuts()
+        // `registerDictationShortcut` publishes a failure as "unavailable".
+        try? registerDictationShortcut()
+    }
+
     func stop() {
+        paused = false
         for action in Action.allCases { unregister(action) }
         if let handlerRef { RemoveEventHandler(handlerRef) }
         handlerRef = nil
@@ -250,6 +308,7 @@ final class HotkeyManager {
     /// `time` is the event's own timestamp (seconds since boot).
     func receive(_ action: Action, pressed: Bool, at time: TimeInterval) {
         if pressed {
+            guard !paused else { return } // already on its way when the recorder opened
             if let last = held[action], time - last < Self.repeatWindow {
                 held[action] = time
                 return // auto-repeat: never routed (in toggle mode it would flip dictation)
@@ -271,6 +330,8 @@ final class HotkeyManager {
             }
         case .conversation:
             if pressed { onConversationActivate?() }
+        case .pasteLast:
+            if pressed { onPasteLast?() }
         case .cancel:
             if pressed, dictating { onCancel?() }
         }
@@ -416,8 +477,7 @@ enum HotkeyError: LocalizedError {
             return String(localized: "The system shortcut could not be registered (\(status)). Choose a different combination.",
                           comment: "Shortcut error; %d is the system error code")
         case .duplicateShortcut:
-            return String(localized: "Dictation, Dictate and Fix Mistakes, Conversation Mode and Cancel must use different keyboard shortcuts.",
-                          comment: "Shortcut error; the names are the shortcut rows in Settings")
+            return String(localized: "Choose a different shortcut. This combination already has an action.")
         case .unsafeShortcut:
             return String(localized: "Add Command, Option, Control or Shift, or choose a function key.",
                           comment: "Shortcut error: the shortcut needs a modifier key")

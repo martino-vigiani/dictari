@@ -126,7 +126,7 @@ struct HistorySettingsView: View {
                         onCorrect: { correctingEntry = $0 },
                         onRetryRecovery: { app.retryRecovery($0) },
                         onDelete: { item in
-                            if let entry = item.history { app.history.delete(entry) }
+                            if let entry = item.history { app.deleteHistoryEntry(entry) }
                             if let recovery = item.recovery { app.deleteRecovery(recovery) }
                         }
                     )
@@ -188,6 +188,9 @@ struct HistorySettingsView: View {
         .sheet(item: $writingEntry) { WritingSheet(text: $0.displayText) }
         .sheet(item: $correctingEntry) { entry in
             HistoryCorrectionSheet(entry: entry, history: app.history, vocabulary: app.vocabulary)
+                // "Keep History" must not delete the entry under the correction being typed.
+                .onAppear { app.history.entryBeingCorrected = entry.id }
+                .onDisappear { app.history.entryBeingCorrected = nil }
         }
         .task(id: searchKey) {
             let key = searchKey
@@ -304,7 +307,7 @@ struct HistorySettingsView: View {
                     .frame(width: 130)
                 }
                 .onChange(of: settings.data.historyRetentionMinutes) {
-                    app.history.purge(retentionMinutes: settings.data.effectiveRetention.minutes)
+                    app.historyRetentionDidChange()
                 }
 
                 SettingsCardDivider()

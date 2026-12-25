@@ -249,6 +249,71 @@ final class LiveTypingTests: XCTestCase {
         XCTAssertTrue(pointerMonitor.hasInput(since: start))
     }
 
+    /// Regression: only the latest key-down is known, so the stop shortcut hid a key typed just
+    /// before it, and the final Backspaces deleted the user's own text.
+    func testAKeyTypedBeforeTheStopShortcutIsNotHiddenByIt() {
+        let clock = FakeInputClock(now: 100, lastKey: 90, lastPointer: 90)
+        let monitor = clock.monitor()
+        let baseline = monitor.snapshot
+
+        clock.set(now: 101.05, lastKey: 101)
+        monitor.sample()
+        clock.set(now: 102.05, lastKey: 102)
+        monitor.noteShortcut(pressed: true, held: true, at: 102)
+        monitor.sample()
+        XCTAssertTrue(monitor.hasInput(since: baseline))
+        monitor.noteShortcut(pressed: false, held: false, at: 102.1)
+        clock.set(now: 110)
+        XCTAssertTrue(monitor.hasInput(since: baseline), "still true when the transcript is ready")
+        XCTAssertFalse(monitor.hasInput(since: .init(uptime: 105)), "but not for a later session")
+    }
+
+    /// The idle timer sees the stop key before its registration reports it. A sample taken in
+    /// that gap must not turn the user's own stop into an interruption.
+    func testASampleTakenBeforeTheShortcutIsReportedDoesNotAbort() {
+        let clock = FakeInputClock(now: 100, lastKey: 90, lastPointer: 90)
+        let monitor = clock.monitor()
+        let baseline = monitor.snapshot
+
+        // Even when the main thread was stalled and the key is first noticed late.
+        for (noticed, key) in [(101.02, 101.0), (103.4, 103.0)] {
+            clock.set(now: noticed, lastKey: key)
+            monitor.sample()
+            monitor.noteShortcut(pressed: true, held: true, at: key)
+            monitor.noteShortcut(pressed: false, held: false, at: key + 0.1)
+            clock.set(now: noticed + 0.5)
+            monitor.sample()
+            XCTAssertFalse(monitor.hasInput(since: baseline), "key at \(key)")
+        }
+    }
+
+    /// Regression: in push-to-talk the last hardware key-down is an auto-repeat of the held key,
+    /// long after its press, and it ended Live Typing as if the user had typed.
+    func testTheLastRepeatOfAPushToTalkHoldIsNotTheUserTyping() {
+        let clock = FakeInputClock(now: 100, lastKey: 90, lastPointer: 90)
+        let monitor = clock.monitor()
+        let baseline = monitor.snapshot
+
+        monitor.noteShortcut(pressed: true, held: true, at: 99.9)
+        clock.set(now: 102.95, lastKey: 102.9)
+        monitor.sample()
+        monitor.noteShortcut(pressed: false, held: false, at: 103)
+        clock.set(now: 104)
+        XCTAssertFalse(monitor.hasInput(since: baseline))
+
+        // Escape pressed during a hold: the repeats before it are still the shortcut's.
+        monitor.noteShortcut(pressed: true, held: true, at: 110)
+        clock.set(now: 112.95, lastKey: 112.7)
+        monitor.sample()
+        monitor.noteShortcut(pressed: true, held: true, at: 113)
+        clock.set(now: 113.3)
+        XCTAssertFalse(monitor.hasInput(since: baseline))
+
+        monitor.noteShortcut(pressed: false, held: false, at: 113.1)
+        clock.set(now: 114, lastKey: 113.8)
+        XCTAssertTrue(monitor.hasInput(since: baseline), "a key after the release is the user's")
+    }
+
     // MARK: - Key events (built, never posted)
 
     @MainActor

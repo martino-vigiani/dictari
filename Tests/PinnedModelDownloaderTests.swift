@@ -267,7 +267,8 @@ final class PinnedModelDownloaderTests: XCTestCase {
 
     func testAnInterruptedDownloadDoesNotPassForAnInstalledModel() throws {
         func complete() throws -> Bool {
-            try ModelFiles.hasEveryListedFile(modelID: modelID, directory: directory, manifestData: manifest())
+            let model = try ModelFiles.validatedModel(modelID: modelID, manifestData: manifest())
+            return ModelFiles.isComplete(directory, files: model.files)
         }
         try write(graph, to: "Model.mlmodelc/coremldata.bin")
         XCTAssertFalse(try complete())

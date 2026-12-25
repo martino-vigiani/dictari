@@ -78,6 +78,21 @@ final class DictationRecoveryRetentionPolicyTests: XCTestCase {
         XCTAssertTrue(DictationRecoveryRetentionPolicy.idsToPrune([skewed], now: now).isEmpty)
     }
 
+    /// The transcript of a saved recording is listed in History: it follows a shorter "Keep
+    /// History", while a recording without one still waits for the user.
+    func testTranscribedRecordingsDoNotOutliveHistory() {
+        let hour = DictationRecoveryRetentionPolicy.maximumAge(historyRetentionMinutes: HistoryRetention.oneHour.minutes)
+        let old = make(.injectionFailed, ageSeconds: 3_700, transcript: "password")
+        let fresh = make(.injectionFailed, ageSeconds: 3_500, transcript: "fresh")
+        let failed = make(.transcriptionFailed, ageDays: 30, transcript: nil)
+
+        XCTAssertEqual(DictationRecoveryRetentionPolicy.idsToPrune([old, fresh, failed], now: now, maximumAge: hour), [old.id])
+        // Keeping History longer, or forever, does not keep more audio.
+        for retention in [HistoryRetention.forever, .thirtyDays] {
+            XCTAssertEqual(DictationRecoveryRetentionPolicy.maximumAge(historyRetentionMinutes: retention.minutes), 7 * day)
+        }
+    }
+
     // MARK: - Store integration (temporary directory only)
 
     func testApplyRetentionDeletesOnlyDisposableRecordingsFromDisk() throws {
@@ -105,6 +120,9 @@ final class DictationRecoveryRetentionPolicyTests: XCTestCase {
         let result = try store.applyRetention(now: now)
 
         XCTAssertEqual(result.deleted, [oldDelivered.id])
+        defer {
+            XCTAssertEqual(try? store.applyRetention(now: now, historyRetentionMinutes: 60).deleted, [recentDelivered.id])
+        }
         XCTAssertEqual(result.remaining.map(\.id), [recentDelivered.id, oldFailed.id])
         let reloaded = try DictationRecoveryStore(rootURL: root)
         XCTAssertEqual(try reloaded.recoveries().map(\.id), [recentDelivered.id, oldFailed.id])

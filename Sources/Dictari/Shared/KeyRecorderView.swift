@@ -19,6 +19,8 @@ import SwiftUI
 @MainActor
 struct KeyRecorderView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Optional: previews have none.
+    @Environment(AppCoordinator.self) private var app: AppCoordinator?
     @Binding var shortcut: Shortcut
     var allowsRecording = true
 
@@ -33,6 +35,11 @@ struct KeyRecorderView: View {
     var body: some View {
         capsule
             .onDisappear { stopRecording(commit: false) }
+            // The global shortcuts are off while recording: leaving for another app or closing the
+            // window must bring them back.
+            .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in
+                if isRecording { stopRecording(commit: false) }
+            }
             .accessibilityLabel(isRecording ? "Recording shortcut — press a key" : "Shortcut: \(shortcut.displayString)")
             .accessibilityHint(allowsRecording ? (isRecording ? "Press Esc to cancel" : "Click to record a new shortcut") : "Fixed shortcut")
             .accessibilityAddTraits(allowsRecording ? .isButton : .isStaticText)
@@ -80,7 +87,8 @@ struct KeyRecorderView: View {
         // Sized to its content instead of filling the row. The control is a value display,
         // and a value that spans half the window reads as an empty text field.
         .fixedSize()
-        .frame(minWidth: 96, minHeight: 34)
+        // Trailing, or a short shortcut ("esc") floats away from the edge its neighbours share.
+        .frame(minWidth: 96, minHeight: 34, alignment: .trailing)
         // Tactile scale-on-press (0.96 per guideline — never below 0.95)
         .scaleEffect(isPressed && !reduceMotion ? 0.96 : 1.0)
         .animation(Motion.reduced(Motion.snap, reduceMotion: reduceMotion), value: isPressed)
@@ -111,6 +119,7 @@ struct KeyRecorderView: View {
     private func startRecording() {
         guard monitorToken == nil else { return }
         isRecording = true
+        app?.pauseShortcuts()
 
         // Local monitor: captured BEFORE the system sees it, so no beep for
         // modifier-only presses. We return nil to swallow the event.
@@ -127,6 +136,8 @@ struct KeyRecorderView: View {
         if let token = monitorToken {
             NSEvent.removeMonitor(token)
             monitorToken = nil
+            // Before the new value is written, which registers it.
+            app?.resumeShortcuts()
         }
         if commit, let s = newShortcut {
             shortcut = s

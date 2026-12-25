@@ -5,7 +5,7 @@ import AppKit
 @MainActor
 final class MenuBarMenu: NSObject, NSMenuDelegate {
     enum Action {
-        case dictation, settings, updates, quit
+        case dictation, pasteLast, settings, updates, quit
         case profile(String)
         case copy(String)
     }
@@ -19,6 +19,7 @@ final class MenuBarMenu: NSObject, NSMenuDelegate {
     private var statusItem: NSMenuItem?
     private var primaryItem: NSMenuItem?
     private var copyItem: NSMenuItem?
+    private var pasteItem: NSMenuItem?
     private var profileItem: NSMenuItem?
     private var updateItem: NSMenuItem?
 
@@ -53,6 +54,8 @@ final class MenuBarMenu: NSObject, NSMenuDelegate {
         statusItem = add("", to: menu)
         primaryItem = add("", to: menu, action: .dictation)
         copyItem = add(String(localized: "Copy Last Dictation", comment: "Menu bar item"), to: menu, symbol: "doc.on.clipboard", action: .copy(""))
+        pasteItem = add(String(localized: "Paste Last Dictation", comment: "Menu bar item, and the name of its shortcut in Settings"),
+                        to: menu, symbol: "text.insert", action: .pasteLast)
         menu.addItem(.separator())
 
         profileItem = add("", to: menu, symbol: "slider.horizontal.3")
@@ -100,6 +103,10 @@ final class MenuBarMenu: NSObject, NSMenuDelegate {
             : String(localized: "Your next dictation appears here", comment: "Menu bar tooltip when there is no dictation yet")
         copyItem?.subtitle = presentation.copy.preview
             ?? String(localized: "No dictation yet", comment: "Menu bar subtitle when there is no dictation yet")
+
+        pasteItem?.isEnabled = presentation.paste.isEnabled
+        pasteItem?.toolTip = presentation.paste.shortcut
+        pasteItem?.subtitle = presentation.paste.shortcut
 
         profileItem?.title = presentation.profileTitle
         for item in profileItem?.submenu?.items ?? [] {

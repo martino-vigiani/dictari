@@ -10,7 +10,7 @@ speech models below. The same list ships inside the app as
 | Package | Version | License |
 | --- | --- | --- |
 | [WhisperKit](https://github.com/argmaxinc/WhisperKit) (with ArgmaxCore) | 0.18.0 | MIT, Copyright (c) 2024 argmax, inc. |
-| [FluidAudio](https://github.com/FluidInference/FluidAudio) (with FastClusterWrapper, MachTaskSelfWrapper) | 0.17.7 | Apache 2.0 |
+| [FluidAudio](https://github.com/FluidInference/FluidAudio) (with FastClusterWrapper, MachTaskSelfWrapper) | 0.18.8 | Apache 2.0 |
 | [swift-transformers](https://github.com/huggingface/swift-transformers) (Hub, Tokenizers) | 1.1.9 | Apache 2.0, Copyright 2022 Hugging Face SAS |
 | [swift-jinja](https://github.com/huggingface/swift-jinja) | 2.5.1 | Apache 2.0, Copyright 2022 Hugging Face SAS |
 | [swift-collections](https://github.com/apple/swift-collections) (OrderedCollections, InternalCollectionsUtilities) | 1.7.3 | Apache 2.0 with Runtime Library Exception |
@@ -18,7 +18,7 @@ speech models below. The same list ships inside the app as
 | [swift-asn1](https://github.com/apple/swift-asn1) (transitive) | 1.7.3 | Apache 2.0 |
 | [swift-argument-parser](https://github.com/apple/swift-argument-parser) (transitive) | 1.8.2 | Apache 2.0 with Runtime Library Exception |
 | [yyjson](https://github.com/ibireme/yyjson) | 0.12.0 | MIT, Copyright (c) 2020 YaoYuan |
-| [Sparkle](https://github.com/sparkle-project/Sparkle) (automatic updates) | 2.10.0 | MIT, plus bundled bsdiff, sais-lite, ed25519 and SUSignatureVerifier (texts below) |
+| [Sparkle](https://github.com/sparkle-project/Sparkle) (automatic updates) | 2.11.1 | MIT, plus bundled bsdiff, sais-lite, ed25519 and SUSignatureVerifier (texts below) |
 
 SwiftCrypto contains test vectors from Google's [Wycheproof](https://github.com/C2SP/wycheproof)
 project (Apache 2.0) and derivations of files from [SwiftNIO](https://github.com/apple/swift-nio)
@@ -32,12 +32,15 @@ Models are not bundled. Dictari downloads them after you choose them.
 | --- | --- | --- | --- |
 | Parakeet TDT 0.6B v3 (default) | NVIDIA | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/legalcode) | Core ML conversion by FluidInference: [parakeet-tdt-0.6b-v3-coreml](https://huggingface.co/FluidInference/parakeet-tdt-0.6b-v3-coreml). Original: [nvidia/parakeet-tdt-0.6b-v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) |
 | Parakeet Ultra (optional) | NVIDIA (base model), Moondream (post-training) | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/legalcode) | Core ML conversion by FluidInference: [parakeet-ultra-coreml](https://huggingface.co/FluidInference/parakeet-ultra-coreml). Original: [moondream/parakeet-ultra](https://huggingface.co/moondream/parakeet-ultra) |
+| Cohere Transcribe 2.0 Nano (optional) | Cohere and Cohere Labs | Apache 2.0 | Core ML conversion by FluidInference: [cohere-transcribe-2.0-nano-coreml](https://huggingface.co/FluidInference/cohere-transcribe-2.0-nano-coreml). Original: [CohereLabs/cohere-transcribe-2.0-nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) |
 | OpenAI Whisper | OpenAI | MIT, Copyright (c) 2022 OpenAI | Core ML conversion by Argmax: [argmaxinc/whisperkit-coreml](https://huggingface.co/argmaxinc/whisperkit-coreml). Original: [openai/whisper](https://github.com/openai/whisper) |
 | LS-EEND speaker diarization (meeting transcription) | Di Liang and Xiaofei Li, Westlake University | MIT | Core ML conversion by FluidInference: [ls-eend-coreml](https://huggingface.co/FluidInference/ls-eend-coreml). Original: [Audio-WestlakeU/FS-EEND](https://github.com/Audio-WestlakeU/FS-EEND) |
 
 The Parakeet conversions change the model format for Apple Core ML and provide quantized compiled
-artifacts. The CC BY 4.0 attribution and license apply to the model weights. Dictari does not claim
-endorsement by NVIDIA, Moondream, OpenAI, Argmax, FluidInference or the LS-EEND authors.
+artifacts. The CC BY 4.0 attribution and license apply to the model weights. The Cohere conversion
+changes the format for Apple Core ML and stores the weights as int8; the Apache 2.0 license (text
+below) applies to them. Dictari does not claim endorsement by NVIDIA, Moondream, Cohere, OpenAI,
+Argmax, FluidInference or the LS-EEND authors.
 
 ## License texts
 
@@ -108,7 +111,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-LICENSE — SPARKLE 2.10.0 AND BUNDLED COMPONENTS
+LICENSE — SPARKLE 2.11.1 AND BUNDLED COMPONENTS
 
 Copyright (c) 2006-2013 Andy Matuschak.
 Copyright (c) 2009-2013 Elgato Systems GmbH.

@@ -384,14 +384,15 @@ final class ModelCatalogTests: XCTestCase {
         XCTAssertTrue(d.isDefault)
     }
 
-    func testOnlyParakeetUsesTheFluidAudioBackend() {
+    func testEachModelUsesItsOwnBackend() {
         let parakeetIDs = Set(ParakeetVariant.allCases.map(\.rawValue))
         for model in ModelDescriptor.curated {
             if parakeetIDs.contains(model.id) {
                 XCTAssertEqual(model.backend, .parakeet)
                 XCTAssertEqual(model.parakeetVariant?.rawValue, model.id)
             } else {
-                XCTAssertEqual(model.backend, .whisperKit, "\(model.id) has the wrong backend")
+                XCTAssertEqual(model.backend, model.id == "cohere-nano" ? .cohere : .whisperKit,
+                               "\(model.id) has the wrong backend")
                 XCTAssertNil(model.parakeetVariant)
             }
         }
@@ -539,6 +540,12 @@ final class ModelDownloadFailureTests: XCTestCase {
         for code in [URLError.badServerResponse, .cannotParseResponse, .serverCertificateUntrusted] {
             let server = ModelDownloadFailure(model: model, error: URLError(code))
             XCTAssertFalse(server.discardsFiles(hadFiles: false, cancelled: false), "\(code)")
+        }
+
+        // As an engine hands them over: wrapped in a sentence, a translated error is unrecognisable.
+        for code in [URLError.networkConnectionLost, .badServerResponse, .cannotFindHost] {
+            let wrapped = ModelDownloadFailure(model: model, error: TranscriptionError.fetchingModel(URLError(code)))
+            XCTAssertEqual(wrapped.kind, .network, "\(code)")
         }
 
         let diskFull = ModelDownloadFailure(model: model, error: CocoaError(.fileWriteOutOfSpace))

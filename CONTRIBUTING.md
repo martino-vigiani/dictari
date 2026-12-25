@@ -38,11 +38,11 @@ after every rebuild.
 ```
 
 That is the suite CI runs on every push and pull request: every test class except the few listed in
-the script, about 790 deterministic tests. They download no model, open no microphone and post no
+the script, about 1,000 deterministic tests. They download no model, open no microphone and post no
 keyboard events. Run it before you open a pull request.
 
 Everything else runs locally only, because it needs real speech models or a microphone:
-transcription and streaming (`TranscriptionEngineTests`, `StreamingTranscriptionTests`,
+transcription and streaming (`TranscriptionEngineTests`, `CohereEngineTests`, `StreamingTranscriptionTests`,
 `BackgroundTranscriptionRuntimeTests`, …), audio capture, and the latency and ASR quality
 benchmarks. Run the class you touched:
 

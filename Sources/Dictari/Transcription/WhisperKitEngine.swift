@@ -171,13 +171,8 @@ final actor WhisperKitEngine: TranscriptionEngine {
                 directory: modelFolder,
                 progress: { p in progress(min(max(p, 0), 1) * 0.9) }
             )
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch let error as URLError {
-            // Its code, not its translated text, tells a network failure from the rest.
-            throw error
         } catch {
-            throw TranscriptionError.modelUnavailable(error.localizedDescription)
+            throw TranscriptionError.fetchingModel(error)
         }
         try Task.checkCancellation()
 
@@ -193,13 +188,8 @@ final actor WhisperKitEngine: TranscriptionEngine {
             try await ModelFiles.ensureBundledModel(
                 modelID: tokenizerID, directory: tokenizerDirectory
             )
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch let error as URLError {
-            // Its code, not its translated text, tells a network failure from the rest.
-            throw error
         } catch {
-            throw TranscriptionError.modelUnavailable(error.localizedDescription)
+            throw TranscriptionError.fetchingModel(error)
         }
         let verifiedTokenizer = try await ModelFiles.withBundledVerification(
             modelID: tokenizerID, directory: tokenizerDirectory
@@ -334,6 +324,9 @@ final actor WhisperKitEngine: TranscriptionEngine {
     /// so a short Italian clip could come out as Spanish; pinning is also measurably better
     /// (see `decodingOptions`). The extra cost is one encoder pass over at most 30 s, paid only
     /// in auto with more than one spoken language — a single one is pinned upstream for free.
+    ///
+    /// Known gap: WhisperKit 0.18.0 reports the score of the winning language only. When that one
+    /// is not spoken, `best` finds nothing and this falls back to plain auto, which picks it again.
     private nonisolated static func constrainedLanguage(
         _ language: String, samples: [Float], pipe: WhisperKit
     ) async throws -> String {

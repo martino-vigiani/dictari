@@ -312,25 +312,25 @@ final class AppFeedbackPresentationTests: XCTestCase {
 
     func testHoverPausesAndExitResumesTheCopiedPill() {
         XCTAssertEqual(TranscriptPillPolicy.hoverAction(
-            isCopiedState: true, writingVisible: false, pointerInside: true, pausedByHover: false
+            hasControls: true, writingVisible: false, pointerInside: true, pausedByHover: false
         ), .pause)
         XCTAssertEqual(TranscriptPillPolicy.hoverAction(
-            isCopiedState: true, writingVisible: false, pointerInside: true, pausedByHover: true
+            hasControls: true, writingVisible: false, pointerInside: true, pausedByHover: true
         ), .none, "repeated reports while hovering must not re-pause")
         XCTAssertEqual(TranscriptPillPolicy.hoverAction(
-            isCopiedState: true, writingVisible: false, pointerInside: false, pausedByHover: true
+            hasControls: true, writingVisible: false, pointerInside: false, pausedByHover: true
         ), .resume)
         XCTAssertEqual(TranscriptPillPolicy.hoverAction(
-            isCopiedState: true, writingVisible: false, pointerInside: false, pausedByHover: false
+            hasControls: true, writingVisible: false, pointerInside: false, pausedByHover: false
         ), .none, "an exit without a prior pause must not restart the countdown")
     }
 
     func testHoverIgnoresOtherStatesAndTheImproveCard() {
         XCTAssertEqual(TranscriptPillPolicy.hoverAction(
-            isCopiedState: false, writingVisible: false, pointerInside: true, pausedByHover: false
+            hasControls: false, writingVisible: false, pointerInside: true, pausedByHover: false
         ), .none)
         XCTAssertEqual(TranscriptPillPolicy.hoverAction(
-            isCopiedState: true, writingVisible: true, pointerInside: false, pausedByHover: true
+            hasControls: true, writingVisible: true, pointerInside: false, pausedByHover: true
         ), .none)
     }
 

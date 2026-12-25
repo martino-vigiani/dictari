@@ -15,7 +15,7 @@ enum ConversationPolicy {
 
     /// Why a conversation shortcut cannot be used. `nil` from `validate` means it is usable.
     enum ShortcutProblem: Equatable, Sendable {
-        /// Collides with dictation, cancel, or the fixed correction shortcut.
+        /// Collides with another action's shortcut.
         case duplicate
         /// A bare printable key or a modifier on its own. The conversation shortcut is always
         /// matched on a keyDown and swallowed, so a bare key would disappear from every app.
@@ -26,14 +26,18 @@ enum ConversationPolicy {
 
     /// "Needs a modifier or a function key" is exactly what makes a registered global hotkey
     /// safe: it is taken from every other app. A bare modifier key cannot be registered.
+    /// - Parameter pasteLast: passed when a new shortcut is chosen. `effectiveShortcut` leaves it
+    ///   out: of two stored values that collide, Paste Last Dictation is the one that gives way.
     static func validate(
         _ shortcut: Shortcut,
         dictation: Shortcut,
-        cancel: Shortcut
+        cancel: Shortcut,
+        pasteLast: Shortcut? = nil
     ) -> ShortcutProblem? {
         if shortcut == .finderSearch { return .systemOwned }
         guard shortcut.isRegistrableGlobalHotkey() else { return .unsafe }
-        if shortcut == dictation || shortcut == cancel || shortcut == .revisionDictation {
+        if shortcut == dictation || shortcut == cancel || shortcut == .revisionDictation
+            || shortcut == pasteLast {
             return .duplicate
         }
         return nil
@@ -159,10 +163,13 @@ enum ConversationPolicy {
         duration: Double,
         peak: Float,
         speechLevel: Float,
-        minimumSpeechLevel: Float
+        minimumSpeechLevel: Float,
+        sampleCount: Int = .max,
+        minimumSamples: Int = 0
     ) -> SegmentDisposition {
         if AccidentalSession.isAccidental(duration: duration, peak: peak, speechLevel: speechLevel,
-                                          minimumSpeechLevel: minimumSpeechLevel) {
+                                          minimumSpeechLevel: minimumSpeechLevel,
+                                          sampleCount: sampleCount, minimumSamples: minimumSamples) {
             return .discard
         }
         if peak < AccidentalSession.silencePeak { return .discard }
@@ -189,7 +196,8 @@ enum ConversationPolicy {
     static func endPresentation(_ outcome: ConversationOutcome) -> EndPresentation {
         // Undelivered words outrank everything else: they exist only in the pill and on the
         // clipboard until the user acts on them.
-        if !outcome.copiedTranscript.text.isEmpty { return .copied(outcome.copiedTranscript.text) }
+        // Line breaks alone are nothing to show or copy.
+        if outcome.copiedTranscript.hasWords { return .copied(outcome.copiedTranscript.text) }
         if let failure = outcome.lastFailure { return .error(failure) }
         if let kind = outcome.lastDeliveredKind { return .success(kind) }
         return .quiet
@@ -236,21 +244,26 @@ struct ConversationTranscript: Equatable, Sendable {
     }
 
     mutating func insert(_ text: String, at index: Int) {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Only blanks: a line break here was spoken, or belongs to the profile's ending.
+        let trimmed = text.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty, !segments.contains(where: { $0.index == index }) else { return }
         let position = segments.firstIndex(where: { $0.index > index }) ?? segments.endIndex
         segments.insert(Segment(index: index, text: trimmed), at: position)
     }
 
     /// Segments are sentences spoken after a pause: one space between them, except where a
-    /// spoken "new line" already ended the previous one.
+    /// spoken "new line" already ended the previous one or opens the next.
     var text: String {
         var out = ""
         for segment in segments {
-            if !out.isEmpty, !out.hasSuffix("\n") { out += " " }
+            if !out.isEmpty, !out.hasSuffix("\n"), !segment.text.hasPrefix("\n") { out += " " }
             out += segment.text
         }
         return out
+    }
+
+    var hasWords: Bool {
+        segments.contains { $0.text.contains { !$0.isWhitespace } }
     }
 }
 
@@ -294,19 +307,30 @@ final class OrderedSegmentChain {
     private var tail: Task<Void, Never>?
     private var jobs: [Task<Void, Never>] = []
     private(set) var pendingCount = 0
+    private var safetyCopies: [(job: UUID, copy: Task<UUID?, Never>)] = []
 
     /// The last enqueued job. Awaiting it awaits every job before it.
     var last: Task<Void, Never>? { tail }
 
+    /// Saved audio of the segments not delivered yet, in order. A finished job, failed ones
+    /// included, has already decided what happens to its own.
+    var unfinishedSafetyCopies: [Task<UUID?, Never>] { safetyCopies.map(\.copy) }
+
     @discardableResult
-    func enqueue(_ work: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
+    func enqueue(
+        safetyCopy: Task<UUID?, Never>? = nil,
+        _ work: @escaping @MainActor () async -> Void
+    ) -> Task<Void, Never> {
         let previous = tail
+        let job = UUID()
         pendingCount += 1
+        if let safetyCopy { safetyCopies.append((job, safetyCopy)) }
         let task = Task { @MainActor [weak self] in
             // A cancelled predecessor still completes its `value`; ordering holds either way.
             await previous?.value
             await work()
             self?.pendingCount -= 1
+            self?.safetyCopies.removeAll { $0.job == job }
         }
         tail = task
         jobs.append(task)

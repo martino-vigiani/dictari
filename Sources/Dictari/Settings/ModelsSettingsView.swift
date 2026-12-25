@@ -54,12 +54,16 @@ private struct ModelRow: View {
         app.modelDownloadState.isInProgress && app.modelDownloadState.modelID != model.id
     }
     private var downloaded: Bool { _ = rev; return ModelFiles.cachedStatus(model).downloaded }
+    /// Shown on the row whether or not the model is active: it matters before choosing it too.
+    private var missesASpokenLanguage: Bool {
+        !model.missingLanguages.isDisjoint(with: app.settings.data.effectiveSpokenLanguages)
+    }
 
     /// What an interrupted download left behind, kept so that Retry continues it.
     private var hasLeftovers: Bool {
         _ = rev
         let status = ModelFiles.cachedStatus(model)
-        return !isActive && !status.downloaded && status.bytes > 0
+        return !status.downloaded && status.bytes > 0 && (!isActive || app.modelState != .ready)
     }
 
     private var sizeText: String {
@@ -129,6 +133,10 @@ private struct ModelRow: View {
                     .transition(.opacity)
             }
 
+            if missesASpokenLanguage {
+                SettingsNotice("This model cannot transcribe Russian or Ukrainian. To dictate in either, use another model.")
+            }
+
             // Full-width while downloading: a 70-point stub could not show progress, and a
             // percentage next to it was reading the same number twice.
             if showsProgress {
@@ -192,6 +200,7 @@ private struct ModelRow: View {
                 }
                 .buttonStyle(MonoActionButtonStyle(.primary, size: .small))
                 .disabled(anotherModelIsBusy)
+                if hasLeftovers { deleteButton.disabled(anotherModelIsBusy) }
             } else {
                 ModelStateIndicator(state: app.modelState)
             }

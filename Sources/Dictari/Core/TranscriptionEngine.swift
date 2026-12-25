@@ -27,6 +27,14 @@ protocol TranscriptionEngine: AnyObject, Sendable {
     /// separate from the legacy, repeatedly decoded live-preview experiment.
     var supportsBackgroundTranscription: Bool { get }
 
+    /// The shortest capture this backend accepts, in 16 kHz samples; anything shorter is an error
+    /// every time. Defaults to 0 (no minimum).
+    var minimumSamples: Int { get }
+
+    /// How long one dictation may take to decode before the engine counts as stuck. Defaults to
+    /// 30 s whatever the length, which is plenty for an engine that decodes while the user speaks.
+    func inferenceLimit(sampleCount: Int) -> Duration
+
     // MARK: - Streaming (optional capability)
 
     /// Whether this engine can emit partial transcripts while the user is still speaking.
@@ -49,6 +57,8 @@ extension TranscriptionEngine {
     }
 
     var supportsBackgroundTranscription: Bool { false }
+    var minimumSamples: Int { 0 }
+    func inferenceLimit(sampleCount: Int) -> Duration { .seconds(30) }
     var supportsStreaming: Bool { false }
 
     func startStream(language: String) throws -> any TranscriptionStream {
@@ -187,6 +197,14 @@ enum TranscriptionError: LocalizedError {
     case streamingUnavailable
     case timedOut
 
+    /// What an engine throws when its model files could not be fetched or verified. A network error
+    /// passes through as it is: its code, not its translated text, tells it from the rest, and only
+    /// a network failure keeps a partial download (`ModelDownloadFailure.discardsFiles`).
+    static func fetchingModel(_ error: any Error) -> any Error {
+        if error is CancellationError || error is URLError { return error }
+        return TranscriptionError.modelUnavailable(error.localizedDescription)
+    }
+
     var errorDescription: String? {
         switch self {
         // Shown in the pill and History. The wrapped detail stays as the engine produced it:
@@ -205,12 +223,49 @@ enum TranscriptionError: LocalizedError {
     }
 }
 
-/// A recording keeps the engine/configuration it started with, but readiness may improve while
-/// the user is speaking. Reject only when that exact engine was neither ready at start nor became
-/// the active ready engine by stop time.
-enum RecordingReadiness {
-    static func isReady(wasReadyAtStart: Bool, sameEngineIsReadyAtStop: Bool) -> Bool {
-        wasReadyAtStart || sameEngineIsReadyAtStop
+/// Which engine decodes a finished recording. It keeps the one it started with when that one was
+/// ready. A recording that began while the model was loading, or while a cancelled engine was being
+/// replaced, uses whatever became ready meanwhile: a new instance, because engines are never
+/// re-warmed in place. The engine it started with is never the fallback, since it may be cold or
+/// quarantined.
+enum StopEngineDecision: Equatable, Sendable {
+    case recordingEngine
+    case currentEngine
+    /// One is about to be ready: a load from disk or a rebuild, never a download.
+    case wait
+    case unavailable
+
+    static func resolve(
+        wasReadyAtStart: Bool, currentEngineIsReady: Bool, engineIsBeingPrepared: Bool
+    ) -> Self {
+        if wasReadyAtStart { return .recordingEngine }
+        if currentEngineIsReady { return .currentEngine }
+        return engineIsBeingPrepared ? .wait : .unavailable
+    }
+}
+
+/// Waits that give up. A task group cannot bound a wait: it returns only once every child has,
+/// and waiting for an unstructured task does not end early on cancellation.
+enum BoundedWait {
+    /// False when `limit` passes first. The task is not cancelled: its result may still arrive.
+    static func finishes<Value: Sendable>(_ task: Task<Value, Never>, within limit: Duration) async -> Bool {
+        let result: Bool? = try? await TranscriptionDeadline.run(for: limit) {
+            _ = await task.value
+            return true
+        }
+        return result ?? false
+    }
+
+    /// Looks again every 50 ms, for the rare waits on state that several tasks change. False when
+    /// `limit` passes or the calling task is cancelled.
+    @MainActor
+    static func until(within limit: Duration, _ condition: @MainActor () -> Bool) async -> Bool {
+        let deadline = SuspendingClock.now + limit
+        while !condition() {
+            guard SuspendingClock.now < deadline,
+                  (try? await Task.sleep(for: .milliseconds(50))) != nil else { return false }
+        }
+        return true
     }
 }
 
@@ -225,7 +280,9 @@ enum TranscriptionDeadline {
     ) async throws -> T {
         try await run(
             for: duration,
-            sleep: { try await Task.sleep(for: $0) },
+            // Stops with the Mac: after a night with the lid closed the deadline would otherwise
+            // expire before the suspended inference gets its first moment to finish.
+            sleep: { try await Task.sleep(for: $0, clock: .suspending) },
             onOperationFinished: onOperationFinished,
             operation: operation
         )

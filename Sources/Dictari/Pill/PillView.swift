@@ -49,6 +49,11 @@ struct PillView: View {
 
     @ViewBuilder private var content: some View {
         switch app.state {
+        case .cancelled where app.pillOffer == .undoDiscard:
+            PillOfferView(offer: .undoDiscard,
+                          message: String(localized: "Discarded",
+                                          comment: "Pill, next to Undo: the dictation was cancelled and its recording thrown away"),
+                          perform: app.undoDiscard)
         case .idle, .cancelled:
             if app.pillExpanded { expandedMenu }
             else if isOrb { orbPill }
@@ -63,6 +68,8 @@ struct PillView: View {
             if app.pillWritingVisible { WritingPillView() }
             else if app.insertedTranscriptVisible { insertedTranscriptCard }
             else { successPill(kind) }
+        case .error(let message) where app.pillOffer == .retryTranscription:
+            PillOfferView(offer: .retryTranscription, message: message, perform: app.retryFailedDictation)
         case .error(let message):
             errorPill(message)
         }
@@ -74,7 +81,8 @@ struct PillView: View {
             idleMenuExpanded: app.pillExpanded, transcriptExpanded: app.transcriptExpanded,
             conversation: app.conversationPillLayout,
             insertedTranscript: app.insertedTranscriptVisible,
-            writingVisible: app.pillWritingVisible, writingExpanded: app.pillWritingExpanded
+            writingVisible: app.pillWritingVisible, writingExpanded: app.pillWritingExpanded,
+            offer: app.pillOffer, noSoundYet: app.showsNoSoundYet
         )
     }
 
@@ -110,6 +118,7 @@ struct PillView: View {
 
     private var presentationID: String {
         switch app.state {
+        case .cancelled where app.pillOffer != nil: return "undo"
         // The orb shows the same disc idle and listening: one id, so dictation start does not crossfade it.
         case .idle, .cancelled: return app.pillExpanded ? "menu" : (isOrb ? "orb" : "idle")
         case .listening: return app.conversationPillLayout == .none ? (isOrb ? "orb" : "listening") : "conversation"
@@ -123,7 +132,7 @@ struct PillView: View {
             case .submitFailed: return "submitFailed"
             case .copiedToClipboard: return "transcript"
             }
-        case .error: return "error"
+        case .error: return app.pillOffer == nil ? "error" : "retry"
         }
     }
 
@@ -189,6 +198,7 @@ struct PillView: View {
             Button { app.stopDictation() } label: { orbArtwork }
                 .buttonStyle(PillMenuButtonStyle())
                 .accessibilityLabel("Finish Dictation")
+                .accessibilityValue(app.showsNoSoundYet ? Text("No sound yet") : Text(verbatim: ""))
                 .accessibilityHint("Stops recording and transcribes")
                 .accessibilityAction(named: Text("Cancel Dictation")) { app.cancelDictation() }
                 .help("Finish (click) · Cancel (Esc)")
@@ -209,6 +219,9 @@ struct PillView: View {
     private var listeningPill: some View {
         let showsStatusText = isExpandedStyle && app.settings.data.showTranscriptPreview
         let conversation = app.conversationActive
+        let noSound = app.showsNoSoundYet
+        let status: LocalizedStringKey = noSound ? "No sound yet"
+            : (conversation ? "Conversation, listening" : "Listening")
         return HStack(spacing: 6) {
             recordingActionButton(
                 icon: "xmark",
@@ -220,34 +233,42 @@ struct PillView: View {
                 app.cancelDictation()
             }
 
-            HStack(spacing: 6) {
-                if isExpandedStyle {
-                    Image(systemName: "mic.fill")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(Mono.pillOn(0.72))
-                        .accessibilityHidden(true)
-                }
+            ZStack {
+                if noSound {
+                    noSoundNotice.transition(.opacity)
+                } else {
+                    HStack(spacing: 6) {
+                        if isExpandedStyle {
+                            Image(systemName: "mic.fill")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(Mono.pillOn(0.72))
+                                .accessibilityHidden(true)
+                        }
 
-                // Recording feedback is driven by the microphone state, not model warm-up. The old
-                // branch replaced this live waveform with three loading dots while capture was already
-                // running, which made a healthy dictation look stuck.
-                WaveformContainer()
-                    .frame(width: showsStatusText ? 58 : 64, height: 22)
-                    .accessibilityHidden(true)
+                        // Recording feedback is driven by the microphone state, not model warm-up. The old
+                        // branch replaced this live waveform with three loading dots while capture was already
+                        // running, which made a healthy dictation look stuck.
+                        WaveformContainer()
+                            .frame(width: showsStatusText ? 58 : 64, height: 22)
+                            .accessibilityHidden(true)
 
-                if showsStatusText {
-                    Text(conversation ? "Conversation" : "Listening")
-                        .font(Typo.pillControl)
-                        .foregroundStyle(Mono.pillOn(0.72))
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .frame(maxWidth: 108, alignment: .leading)
+                        if showsStatusText {
+                            Text(conversation ? "Conversation" : "Listening")
+                                .font(Typo.pillControl)
+                                .foregroundStyle(Mono.pillOn(0.72))
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                                .frame(maxWidth: 108, alignment: .leading)
+                        }
+                    }
+                    .transition(.opacity)
                 }
             }
+            .animation(Motion.reduced(Motion.swap, reduceMotion: reduceMotion), value: noSound)
             .frame(maxWidth: .infinity)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Recording")
-            .accessibilityValue(conversation ? "Conversation, listening" : "Listening")
+            .accessibilityValue(status)
 
             recordingActionButton(
                 icon: "checkmark",
@@ -263,11 +284,24 @@ struct PillView: View {
         .frame(
             width: isExpandedStyle
                 ? PillGeometry.expandedListeningWidth
-                : PillGeometry.listeningWidth,
+                : (noSound ? PillGeometry.noSoundListeningWidth : PillGeometry.listeningWidth),
             height: PillGeometry.listeningHeight
         )
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Dictation controls")
+    }
+
+    /// A flat waveform reads as "you are not speaking". This one says it is the microphone, in
+    /// words that stay true for an input that is only gated until somebody speaks.
+    private var noSoundNotice: some View {
+        HStack(spacing: 5) {
+            Image(systemName: "mic.slash")
+                .font(.system(size: 11, weight: .medium))
+            Text("No sound yet", comment: "Pill, while recording: the microphone has delivered nothing so far")
+                .font(Typo.pillControl)
+                .lineLimit(2)
+        }
+        .foregroundStyle(Mono.pillOn(0.72))
     }
 
     /// Conversation mode after a turn had nowhere to paste: the listening controls stay on top
@@ -492,14 +526,15 @@ struct PillView: View {
             Image(systemName: "waveform.slash")
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(Mono.pillOn(0.7))
+                .accessibilityHidden(true)
             Text(message)
                 .font(Typo.pillControl)
                 .foregroundStyle(Mono.pillOn(0.7))
-                .lineLimit(1)
+                .lineLimit(2)
         }
         .padding(.horizontal, 13)
         .frame(maxWidth: PillGeometry.errorWidth)
-        .frame(height: 28)
+        .frame(height: PillGeometry.messageHeight)
     }
 
 }
@@ -527,9 +562,9 @@ private struct PillMenuButtonStyle: ButtonStyle {
     }
 }
 
-/// Recording actions already draw their own circular surfaces. This style adds tactile press
+/// Recording actions, Undo and Try again already draw their own surfaces. This style adds tactile press
 /// feedback without tinting the monochrome artwork or changing the non-activating panel behavior.
-private struct PillRecordingButtonStyle: ButtonStyle {
+struct PillRecordingButtonStyle: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
@@ -629,10 +664,24 @@ private nonisolated struct PillMorphingSurface<Content: View>: View, Animatable 
 /// `PillView.body` it re-evaluated the morphing shell and every state branch on each crossing.
 private struct OrbArtwork: View {
     @Environment(AppCoordinator.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let listening = app.state == .listening
-        OrbView(levels: app.levels, isActive: listening,
-                showsStop: listening && app.pillPointerInside)
+        // The stop mark wins under the pointer: the click still finishes.
+        let noSound = app.showsNoSoundYet && !app.pillPointerInside
+        ZStack {
+            if noSound {
+                Image(systemName: "mic.slash")
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(Mono.pillOn(0.92))
+                    .transition(.opacity)
+            } else {
+                OrbView(levels: app.levels, isActive: listening,
+                        showsStop: listening && app.pillPointerInside)
+                    .transition(.opacity)
+            }
+        }
+        .animation(Motion.reduced(Motion.swap, reduceMotion: reduceMotion), value: noSound)
     }
 }

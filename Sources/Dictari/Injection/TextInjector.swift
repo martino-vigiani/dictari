@@ -16,6 +16,19 @@ enum InjectionVerificationOutcome: Equatable, Sendable {
     case failed
 }
 
+extension PasteObservation {
+    /// A stalled app will most likely paste once it wakes, so the user is not told it failed.
+    var outcome: InjectionVerificationOutcome {
+        switch self {
+        case .confirmed: .confirmed
+        case .unobservable, .stalled: .unobservable
+        case .failed: .failed
+        }
+    }
+
+    var leavesTranscriptOnClipboard: Bool { self == .failed || self == .stalled }
+}
+
 /// The exact pasteboard state a deferred restore is allowed to replace. A newer delivery or any
 /// clipboard write by the user invalidates it, so a late restore can never clobber either.
 struct ClipboardOwnershipToken: Equatable, Sendable {
@@ -105,7 +118,7 @@ final class TextInjector {
     private static let verificationBudget: Double = 1.5
     /// Unobservable targets (terminals, some web views) get this long to read the pasteboard
     /// before the previous clipboard is restored. Chromium reads it on the ⌘V keyDown itself.
-    private static let unobservableRestoreDelay: Duration = .milliseconds(500)
+    private static let unobservableRestoreDelay: Double = 0.5
     /// Stop is usually a shortcut with modifiers (⌥Space). Posting ⌘V while ⌥ is still down makes
     /// the target see ⌥⌘V, so wait for the release — bounded, then paste anyway.
     private static let modifierReleaseBudget: Duration = .milliseconds(600)
@@ -113,8 +126,10 @@ final class TextInjector {
     private let focus = FocusInspector()
     /// Invalidates a pending clipboard restore as soon as a newer delivery starts.
     private var injectionGeneration: UInt = 0
-    /// What the clipboard held before a delivery whose restore is still pending.
-    private var borrowedClipboard: BorrowedClipboard?
+    /// The user's clipboard while a restore is still due, and the change count at which our own
+    /// transcript is what replaced it. A second delivery inside that window must give back this,
+    /// not the first transcript.
+    private var pendingRestore: (snapshot: [[NSPasteboard.PasteboardType: Data]], changeCount: Int)?
     /// Test seam: lets tests observe or fail pasteboard writes without touching `.general`.
     private let clipboardWriter: (@MainActor (String) -> Bool)?
 
@@ -130,6 +145,9 @@ final class TextInjector {
     /// on request; asking now gives them the whole dictation to do it, so the delivery-time
     /// lookup finds the real text box instead of a bare window.
     func prepareForDictation() {
+        // The first keyboard-layout lookup of the process loads the layout tables; pay for it
+        // while the user speaks, not at the paste, and after this start has returned.
+        Task { _ = KeyboardLayout.pasteKeyCode() }
         guard postsSyntheticInput, Self.hasAccessibilityPermission(),
               let app = NSWorkspace.shared.frontmostApplication else { return }
         focus.enableAccessibilityIfWebEngine(processIdentifier: app.processIdentifier, bundleURL: app.bundleURL)
@@ -146,8 +164,11 @@ final class TextInjector {
         guard !Task.isCancelled else { return InjectionDelivery(initialResult: .cancelled, receipt: nil) }
         let prepared = textIsPreprocessed ? text : preprocess(text)
         // Whitespace, not just emptiness: `trailingSpace` turns "" into " ", and pasting nothing
-        // but blanks would put a stray space in the user's document.
-        guard prepared.contains(where: { !$0.isWhitespace }) else { return clipboardDelivery(prepared) }
+        // but blanks would put a stray space in the user's document. A line break is different:
+        // it was asked for ("new line" on its own).
+        guard prepared.contains(where: { !$0.isWhitespace || $0.isNewline }) else {
+            return clipboardDelivery(prepared)
+        }
 
         // Secure event input (a focused password field anywhere, Terminal's Secure Keyboard
         // Entry, password managers) makes the window server drop synthesized keys. Local call.
@@ -186,7 +207,7 @@ final class TextInjector {
             break
         }
 
-        var before: String?
+        var before: FieldSignature?
         if let element { before = await focus.signature(of: element) }
         let released = await awaitModifierRelease(budget: Self.modifierReleaseBudget)
         guard !Task.isCancelled else { return InjectionDelivery(initialResult: .cancelled, receipt: nil) }
@@ -204,7 +225,7 @@ final class TextInjector {
 
         // The pasteboard is written for `.type` too: if the keystrokes are dropped, the user
         // still holds the transcript.
-        guard let borrowed = borrowClipboard(for: prepared) else {
+        guard let (snapshot, ownership) = stagePasteboard(prepared) else {
             return InjectionDelivery(initialResult: .clipboardWriteFailed, receipt: nil)
         }
         let posted = switch method {
@@ -213,27 +234,30 @@ final class TextInjector {
         }
         guard posted else {
             Self.log.notice("could not create keyboard events — clipboard only")
-            borrowedClipboard = nil
+            pendingRestore = nil
             return InjectionDelivery(initialResult: .copiedToClipboard, receipt: nil)
         }
 
         let receipt = InjectionVerificationReceipt()
         let shouldRestore = restoreClipboard
-        Task {
-            let outcome: InjectionVerificationOutcome
+        Task { [snapshot] in
+            let observation: PasteObservation
             if let element, let before {
-                outcome = await focus.awaitChange(of: element, from: before, within: Self.verificationBudget)
-                    ? .confirmed : .failed
+                observation = await focus.observePaste(
+                    in: element, from: before,
+                    grace: Self.unobservableRestoreDelay, within: Self.verificationBudget)
             } else {
-                outcome = .unobservable
-                try? await Task.sleep(for: Self.unobservableRestoreDelay)
+                observation = .unobservable
+                try? await Task.sleep(for: .seconds(Self.unobservableRestoreDelay))
             }
-            await receipt.resolve(outcome)
-            if outcome == .failed { Self.log.notice("paste not observed — transcript left on the clipboard") }
+            await receipt.resolve(observation.outcome)
+            if observation.leavesTranscriptOnClipboard {
+                Self.log.notice("paste \(String(describing: observation), privacy: .public) — transcript left on the clipboard")
+            }
             guard shouldRestore else { return }
             await self.restorePasteboardAfterVerification(
-                borrowed.snapshot, outcome: outcome, ownership: borrowed.ownership
-            )
+                snapshot, outcome: observation.leavesTranscriptOnClipboard ? .failed : observation.outcome,
+                ownership: ownership)
         }
         return InjectionDelivery(initialResult: .pasteUnverified, receipt: receipt)
     }
@@ -280,20 +304,12 @@ final class TextInjector {
     func preprocess(_ text: String) -> String {
         var result = text
         if autoCapitalize {
-            result = capitalizingFirstLetter(result)
+            result = SentenceCase.capitalizingFirst(result)
         }
         if trailingSpace, !result.isEmpty {
             result.append(" ")
         }
         return result
-    }
-
-    private func capitalizingFirstLetter(_ text: String) -> String {
-        guard let firstIndex = text.firstIndex(where: { !$0.isWhitespace }) else {
-            return text
-        }
-        let upper = String(text[firstIndex]).uppercased()
-        return text.replacingCharacters(in: firstIndex...firstIndex, with: upper)
     }
 
     // MARK: - Pasteboard
@@ -329,38 +345,6 @@ final class TextInjector {
         }
     }
 
-    struct BorrowedClipboard {
-        let snapshot: [[NSPasteboard.PasteboardType: Data]]
-        let ownership: ClipboardOwnershipToken
-    }
-
-    /// Puts `text` on the pasteboard and remembers what to put back. When the previous delivery's
-    /// restore has not run yet, the pasteboard holds that transcript, not the user's clipboard, so
-    /// the content saved then is carried over.
-    func borrowClipboard(for text: String) -> BorrowedClipboard? {
-        injectionGeneration &+= 1
-        var snapshot: [[NSPasteboard.PasteboardType: Data]] = []
-        if restoreClipboard {
-            if let earlier = borrowedClipboard,
-               earlier.ownership.pasteboardChangeCount == pasteboard.changeCount {
-                snapshot = earlier.snapshot
-            } else {
-                snapshot = snapshotPasteboard()
-            }
-        }
-        borrowedClipboard = nil
-        guard writeStringToPasteboard(text) else { return nil }
-        let borrowed = BorrowedClipboard(
-            snapshot: snapshot,
-            ownership: ClipboardOwnershipToken(
-                injectionGeneration: injectionGeneration,
-                pasteboardChangeCount: pasteboard.changeCount
-            )
-        )
-        if restoreClipboard { borrowedClipboard = borrowed }
-        return borrowed
-    }
-
     /// Restores a previously captured pasteboard snapshot.
     func restorePasteboard(_ snapshot: [[NSPasteboard.PasteboardType: Data]]) {
         pasteboard.clearContents()
@@ -375,6 +359,30 @@ final class TextInjector {
         pasteboard.writeObjects(items)
     }
 
+    /// Puts `text` on the pasteboard for a paste, and returns what the user had there with the
+    /// token that later allows giving it back. Nil when the pasteboard refused the text.
+    func stagePasteboard(
+        _ text: String
+    ) -> (snapshot: [[NSPasteboard.PasteboardType: Data]], ownership: ClipboardOwnershipToken)? {
+        injectionGeneration &+= 1
+        let snapshot: [[NSPasteboard.PasteboardType: Data]]
+        if !restoreClipboard {
+            snapshot = []
+        } else if let pendingRestore, pendingRestore.changeCount == pasteboard.changeCount {
+            snapshot = pendingRestore.snapshot
+        } else {
+            snapshot = snapshotPasteboard()
+        }
+        pendingRestore = nil
+        guard writeStringToPasteboard(text) else { return nil }
+        let changeCount = pasteboard.changeCount
+        if restoreClipboard { pendingRestore = (snapshot, changeCount) }
+        return (snapshot, ClipboardOwnershipToken(
+            injectionGeneration: injectionGeneration,
+            pasteboardChangeCount: changeCount
+        ))
+    }
+
     /// Puts the user's previous clipboard back after a delivery. A failed paste keeps the
     /// transcript on the clipboard — the paste may merely be late, and it is the user's only
     /// quick way to get the text. The restore is skipped if anything wrote the pasteboard since,
@@ -384,7 +392,8 @@ final class TextInjector {
         outcome: InjectionVerificationOutcome,
         ownership: ClipboardOwnershipToken
     ) async {
-        if borrowedClipboard?.ownership == ownership { borrowedClipboard = nil }
+        // This delivery is settled either way; a newer one keeps its own pending restore.
+        if pendingRestore?.changeCount == ownership.pasteboardChangeCount { pendingRestore = nil }
         guard outcome != .failed else { return }
         guard Self.ownsDeferredClipboard(
             expected: ownership,
@@ -448,12 +457,14 @@ final class TextInjector {
     /// Build the entire shortcut before posting any part of it. Merely tagging V down/up with
     /// `.maskCommand` can leave Command latched in the combined session state after the paste;
     /// a real modifier down/up pair closes the synthetic chord.
+    /// `vKeyCode` is the key that types "v" on the current layout (`KeyboardLayout.pasteKeyCode`).
     static func pasteShortcutEventChord(
+        vKeyCode: CGKeyCode = CGKeyCode(kVK_ANSI_V),
         factory: (_ keyCode: CGKeyCode, _ keyDown: Bool) -> CGEvent?
     ) -> (commandDown: CGEvent, vDown: CGEvent, vUp: CGEvent, commandUp: CGEvent)? {
         guard let commandDown = factory(CGKeyCode(kVK_Command), true),
-              let vDown = factory(CGKeyCode(kVK_ANSI_V), true),
-              let vUp = factory(CGKeyCode(kVK_ANSI_V), false),
+              let vDown = factory(vKeyCode, true),
+              let vUp = factory(vKeyCode, false),
               let commandUp = factory(CGKeyCode(kVK_Command), false) else { return nil }
 
         commandDown.flags = .maskCommand
@@ -486,7 +497,7 @@ final class TextInjector {
     private func synthesizePasteShortcut() -> Bool {
         guard postsSyntheticInput else { return false }
         let source = CGEventSource(stateID: .combinedSessionState)
-        guard let events = Self.pasteShortcutEventChord(factory: { keyCode, keyDown in
+        guard let events = Self.pasteShortcutEventChord(vKeyCode: KeyboardLayout.pasteKeyCode(), factory: { keyCode, keyDown in
             CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: keyDown)
         }) else { return false }
 

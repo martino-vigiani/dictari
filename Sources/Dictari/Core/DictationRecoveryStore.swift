@@ -202,14 +202,16 @@ struct DictationRecoveryStore {
     /// the caller pays for one directory scan instead of two.
     func applyRetention(
         now: Date = Date(),
-        protecting protectedIDs: Set<UUID> = []
+        protecting protectedIDs: Set<UUID> = [],
+        historyRetentionMinutes: Int = 0
     ) throws -> (remaining: [DictationRecovery], deleted: [UUID]) {
         Self.fileLock.lock()
         defer { Self.fileLock.unlock() }
 
         let listing = try recoveriesLocked()
         let prune = Set(DictationRecoveryRetentionPolicy.idsToPrune(
-            listing, now: now, protecting: protectedIDs
+            listing, now: now, protecting: protectedIDs,
+            maximumAge: DictationRecoveryRetentionPolicy.maximumAge(historyRetentionMinutes: historyRetentionMinutes)
         ))
         var deleted: [UUID] = []
         for id in prune {
@@ -383,7 +385,7 @@ struct DictationRecoveryStore {
     }
 
     /// Listing checks the cheap filesystem contract before advertising a record as retryable.
-    /// Zero-length PCM is valid (the no-audio path saves it), but a missing/non-regular,
+    /// Zero-length PCM is valid (older versions kept what a silent microphone sent), but a missing/non-regular,
     /// unreadable or non-Float-aligned payload is a diagnostic record only.
     private func audioFileStatus(at url: URL) -> (isValid: Bool, byteCount: Int) {
         guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
@@ -418,6 +420,13 @@ struct DictationRecoveryStore {
 enum DictationRecoveryRetentionPolicy {
     static let maximumTranscribedRecordings = 20
     static let maximumTranscribedAge: TimeInterval = 7 * 24 * 60 * 60
+
+    /// A record with a transcript holds the same words as History (and History lists it), so it
+    /// must not outlive a shorter "Keep History". 0 minutes keeps History forever.
+    static func maximumAge(historyRetentionMinutes: Int) -> TimeInterval {
+        guard historyRetentionMinutes > 0 else { return maximumTranscribedAge }
+        return min(maximumTranscribedAge, Double(historyRetentionMinutes) * 60)
+    }
 
     static func isDisposable(_ recovery: DictationRecovery) -> Bool {
         switch recovery.state {

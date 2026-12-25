@@ -104,8 +104,29 @@ struct VocabularyCorrector: Sendable {
         var looseKeys: [String] = []
         /// Vowels of `words` after the same digraph handling as `looseKeys`.
         var looseVowels: [String] = []
+        /// Symbols around the words of this spelling ("C++", ".NET") and of the replacement, and
+        /// what stands between the words ("Node.js", "L'Oréal"). The words alone say `c`.
+        var affixes = Affixes()
+        var replacementAffixes = Affixes()
 
         var wordCount: Int { words.count }
+        /// Up to three letters are too common to stand for the term without its symbols: "c'è" is
+        /// not C++ and "the net result" is not .NET. A "Heard as" entry can still say so.
+        var needsAffixes: Bool { !affixes.isEmpty && words.reduce(0) { $0 + $1.count } <= 3 }
+    }
+
+    private struct Affixes: Sendable {
+        var leading = ""
+        var trailing = ""
+        var gaps: [String] = []
+        var isEmpty: Bool { leading.isEmpty && trailing.isEmpty }
+
+        init() {}
+        init(_ scan: Scan) {
+            leading = scan.separators.first ?? ""
+            trailing = scan.separators.last ?? ""
+            gaps = scan.separators.dropFirst().dropLast().map(VocabularyCorrector.straightQuotes)
+        }
     }
 
     /// Canonical spellings and alternatives alike, matched exactly. Bucketed by their first
@@ -128,24 +149,34 @@ struct VocabularyCorrector: Sendable {
     /// alternative). A word the user has explicitly written down somewhere is a word they
     /// meant; it is never fuzzily rewritten into a different term.
     private let protectedSpellings: Set<String>
+    /// Dictionary words within the fuzzy rule's reach of a term ("marca" next to Marco), folded.
+    /// A model that was sure heard those right; "Heard as" and the loose pass, for words it was
+    /// not sure of, may still rewrite them.
+    private let ordinaryWords: Set<String>
 
     // MARK: Init
 
-    init(terms: [VocabularyTerm]) {
+    /// `ordinaryWords` comes from `fuzzyNeighbours(of:)` filtered through a dictionary. It is
+    /// looked up beforehand because the spell checker has no place on the dictation path.
+    init(terms: [VocabularyTerm], ordinaryWords: Set<String> = []) {
         var exact: [Pattern] = []
         var fuzzy: [Pattern] = []
         var protected: Set<String> = []
 
         for term in terms where term.enabled {
             let canonical = term.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            let words = Self.words(in: canonical).map(Self.normalize)
+            let spelling = Self.split(canonical)
+            let words = spelling.normalized
             guard !words.isEmpty else { continue }
+            let affixes = Affixes(spelling)
 
             var pattern = Pattern(
                 replacement: canonical,
                 words: words,
                 skeletons: words.map(Self.skeleton),
-                vowelSeqs: words.map(Self.vowels)
+                vowelSeqs: words.map(Self.vowels),
+                affixes: affixes,
+                replacementAffixes: affixes
             )
             protected.insert(words.joined(separator: " "))
             exact.append(pattern)
@@ -157,15 +188,20 @@ struct VocabularyCorrector: Sendable {
             }
 
             for alt in term.alternatives {
-                let altWords = Self.words(in: alt).map(Self.normalize)
-                guard !altWords.isEmpty, altWords != words else { continue }
+                let altSpelling = Self.split(alt.trimmingCharacters(in: .whitespacesAndNewlines))
+                let altWords = altSpelling.normalized
+                let altAffixes = Affixes(altSpelling)
+                guard !altWords.isEmpty,
+                      altWords != words || (pattern.needsAffixes && altAffixes.isEmpty) else { continue }
                 protected.insert(altWords.joined(separator: " "))
                 exact.append(
                     Pattern(
                         replacement: canonical,
                         words: altWords,
                         skeletons: altWords.map(Self.skeleton),
-                        vowelSeqs: altWords.map(Self.vowels)
+                        vowelSeqs: altWords.map(Self.vowels),
+                        affixes: altAffixes,
+                        replacementAffixes: affixes
                     )
                 )
             }
@@ -187,6 +223,38 @@ struct VocabularyCorrector: Sendable {
         )
         self.hasMultiWordLoosePatterns = fuzzy.contains { $0.wordCount > 1 }
         self.protectedSpellings = protected
+        self.ordinaryWords = ordinaryWords
+    }
+
+    /// Every spelling pass 2 would rewrite into `term`, up to one doubled or undoubled consonant.
+    /// A handful per term: the store asks the Mac's dictionaries which of them are real words.
+    static func fuzzyNeighbours(of term: VocabularyTerm) -> Set<String> {
+        let words = split(term.text).normalized
+        guard words.allSatisfy({ $0.count >= Rules.minimumFuzzyLength }) else { return [] }
+        var out: Set<String> = []
+        for word in words {
+            let letters = Array(word)
+            var spellings = [letters]
+            for i in letters.indices where !Rules.vowels.contains(letters[i]) {
+                if i > 0, letters[i - 1] == letters[i] {
+                    spellings.append(Array(letters[..<i] + letters[(i + 1)...]))
+                } else if i + 1 == letters.count || letters[i + 1] != letters[i] {
+                    spellings.append(Array(letters[...i] + letters[i...]))
+                }
+            }
+            for spelling in spellings {
+                out.insert(String(spelling))
+                for i in spelling.indices {
+                    for vowel in Rules.vowels where vowel != spelling[i] && Rules.confusable(vowel, spelling[i]) {
+                        var swapped = spelling
+                        swapped[i] = vowel
+                        out.insert(String(swapped))
+                    }
+                }
+            }
+            out.remove(word)
+        }
+        return out.filter { $0.count >= Rules.minimumFuzzyLength }
     }
 
     // MARK: Public API
@@ -302,13 +370,29 @@ struct VocabularyCorrector: Sendable {
         // Per emitted unit: first/last transcript word and its UTF-8 span in `out`.
         var units: [(first: Int, last: Int, start: Int, end: Int)] = []
         var index = 0
+        // Symbols of the separator before `index` that the previous replacement already wrote.
+        var written = 0
 
         while index < scan.words.count {
-            let start = out.utf8.count
+            var start = out.utf8.count
             let length: Int
             if let hit = match(at: index, in: scan, skeletons: skeletons, vowelSeqs: vowelSeqs,
                                confidence: wordConfidence, loose: loose) {
-                let original = Self.join(scan, from: index, count: hit.length)
+                var original = Self.join(scan, from: index, count: hit.length)
+                // The replacement brings its own symbols: take over the ones already there, or
+                // "C++" would grow to "C++++".
+                let before = scan.separators[index].dropFirst(written)
+                written = 0
+                if let symbols = Self.affix(of: hit.pattern, \.leading, where: { before.hasSuffix($0) }) {
+                    out.removeLast(symbols.count)
+                    start = out.utf8.count
+                    original = symbols + original
+                }
+                let after = scan.separators[index + hit.length]
+                if let symbols = Self.affix(of: hit.pattern, \.trailing, where: { after.hasPrefix($0) }) {
+                    written = symbols.count
+                    original += symbols
+                }
                 if hit.text != original {
                     corrections.append(VocabularyCorrection(original: original, replacement: hit.text))
                 }
@@ -317,13 +401,13 @@ struct VocabularyCorrector: Sendable {
             } else {
                 out += scan.words[index]
                 length = 1
+                written = 0
             }
             if tracking { units.append((index, index + length - 1, start, out.utf8.count)) }
             index += length
-            if index < scan.words.count { out += scan.separators[index] }
+            out += written == 0 ? scan.separators[index] : String(scan.separators[index].dropFirst(written))
         }
 
-        out += scan.separators[scan.words.count]
         guard tracking else { return RunResult(text: out, corrections: corrections) }
         return RunResult(
             text: out, corrections: corrections,
@@ -376,27 +460,39 @@ struct VocabularyCorrector: Sendable {
     private func match(
         at index: Int, in scan: Scan, skeletons: [String], vowelSeqs: [String],
         confidence: [Float?], loose: [(key: String, vowels: String)]
-    ) -> (text: String, length: Int)? {
+    ) -> (text: String, length: Int, pattern: Pattern)? {
         // Pass 1 — exact, ignoring case and diacritics. Covers both the canonical spelling
         // ("dictari" → "Dictari", "pero" → "però") and the mishearings the user recorded.
         // An alternative is a fact; facts do not need to be guessed at.
         if let candidates = exactByFirstWord[scan.normalized[index]] {
-            for pattern in candidates where windowExists(scan, at: index, count: pattern.wordCount) {
+            // "C", "C++" and "C#" are the same word: the one whose symbols are in the text wins,
+            // then the one that has none.
+            var best: (pattern: Pattern, rank: Int)?
+            for pattern in candidates where windowExists(scan, at: index, for: pattern) {
+                if let best, pattern.wordCount < best.pattern.wordCount { break }
                 var equal = true
                 for k in 0..<pattern.wordCount where scan.normalized[index + k] != pattern.words[k] {
                     equal = false
                     break
                 }
-                if equal {
-                    return (cased(pattern.replacement, like: scan, from: index, count: pattern.wordCount),
-                            pattern.wordCount)
-                }
+                guard equal else { continue }
+                let written = Self.isWritten(pattern.affixes, in: scan, from: index, count: pattern.wordCount)
+                if !written && pattern.needsAffixes { continue }
+                // A lone letter before an apostrophe is an elision ("c'è"), not the term "C".
+                if pattern.wordCount == 1, scan.normalized[index].count == 1, index + 1 < scan.words.count,
+                   Self.straightQuotes(scan.separators[index + 1]) == "'" { continue }
+                let rank = pattern.affixes.isEmpty ? 1 : (written ? 2 : 0)
+                if best == nil || rank > best!.rank { best = (pattern, rank) }
+            }
+            if let pattern = best?.pattern {
+                return (cased(pattern.replacement, like: scan, from: index, count: pattern.wordCount),
+                        pattern.wordCount, pattern)
             }
         }
 
         // Pass 2 — fuzzy. Everything here is a reason *not* to fire.
         if !skeletons.isEmpty, let candidates = fuzzyByFirstSkeleton[skeletons[index]] {
-            for pattern in candidates where windowExists(scan, at: index, count: pattern.wordCount) {
+            for pattern in candidates where windowExists(scan, at: index, for: pattern) {
                 // The joined form only exists to consult `protectedSpellings`, so the
                 // allocation is paid per surviving candidate, not per (word, pattern) pair.
                 let joined = scan.normalized[index..<(index + pattern.wordCount)]
@@ -405,20 +501,20 @@ struct VocabularyCorrector: Sendable {
                 guard fuzzyMatches(scan, at: index, pattern: pattern,
                                    skeletons: skeletons, vowelSeqs: vowelSeqs) else { continue }
                 return (cased(pattern.replacement, like: scan, from: index, count: pattern.wordCount),
-                        pattern.wordCount)
+                        pattern.wordCount, pattern)
             }
         }
 
         // Pass 3 — loose, for uncertain words only. Same fail-closed stance, wider net.
         if !loose.isEmpty, !loose[index].key.isEmpty, let candidates = looseByFirstKey[loose[index].key] {
-            for pattern in candidates where windowExists(scan, at: index, count: pattern.wordCount) {
+            for pattern in candidates where windowExists(scan, at: index, for: pattern) {
                 let joined = scan.normalized[index..<(index + pattern.wordCount)]
                     .joined(separator: " ")
                 guard !protectedSpellings.contains(joined) else { continue }
                 guard looseMatches(scan, at: index, pattern: pattern,
                                    confidence: confidence, loose: loose) else { continue }
                 return (cased(pattern.replacement, like: scan, from: index, count: pattern.wordCount),
-                        pattern.wordCount)
+                        pattern.wordCount, pattern)
             }
         }
         return nil
@@ -458,10 +554,38 @@ struct VocabularyCorrector: Sendable {
         return looseWords == 1
     }
 
-    /// Whether a `count`-word window starting at `index` fits in the transcript and its words
-    /// are joinable into a phrase. Pure bounds/separator checks — no copies.
-    private func windowExists(_ scan: Scan, at index: Int, count: Int) -> Bool {
-        index + count <= scan.words.count && Self.gapsAreJoinable(scan, from: index, count: count)
+    /// Whether the transcript has a window for `pattern` at `index` whose words are joinable into
+    /// its phrase. Pure bounds/separator checks — no copies.
+    private func windowExists(_ scan: Scan, at index: Int, for pattern: Pattern) -> Bool {
+        index + pattern.wordCount <= scan.words.count
+            && Self.gapsAreJoinable(scan, from: index, gaps: pattern.affixes.gaps)
+            && !Self.isPartOfAnAddress(scan, at: index, for: pattern)
+    }
+
+    /// "info@sample.net" is not .NET: the symbol a term opens with is here what joins two words.
+    private static func isPartOfAnAddress(_ scan: Scan, at index: Int, for pattern: Pattern) -> Bool {
+        let joint = scan.separators[index]
+        return index > 0 && !joint.isEmpty
+            && (joint == pattern.affixes.leading || joint == pattern.replacementAffixes.leading)
+    }
+
+    /// Whether the symbols of a spelling stand around the window: the "++" of "C++".
+    private static func isWritten(_ affixes: Affixes, in scan: Scan, from index: Int, count: Int) -> Bool {
+        !affixes.isEmpty && scan.separators[index].hasSuffix(affixes.leading)
+            && scan.separators[index + count].hasPrefix(affixes.trailing)
+    }
+
+    /// The symbols on one side of a match that belong to the term: the replacement's own, or those
+    /// of the spelling that was matched. Not the full stop of a "Heard as" copied with its
+    /// sentence ("Martina."): that one belongs to the sentence being corrected.
+    private static func affix(
+        of pattern: Pattern, _ side: KeyPath<Affixes, String>, where isThere: (String) -> Bool
+    ) -> String? {
+        let own = pattern.replacementAffixes[keyPath: side]
+        if !own.isEmpty, isThere(own) { return own }
+        let matched = pattern.affixes[keyPath: side]
+        guard !matched.isEmpty, isThere(matched) else { return nil }
+        return side == \.trailing && matched.allSatisfy({ ".,;:!?…".contains($0) }) ? nil : matched
     }
 
     /// The fuzzy rule, stated plainly:
@@ -476,7 +600,9 @@ struct VocabularyCorrector: Sendable {
     ///   what the model flips ("Martino" → "Martina"); `/i/` and `/u/` are high vowels and
     ///   perceptually distinct, which is exactly why "Martini" (the drink) survives untouched
     ///   even with "Martino" in the vocabulary;
-    /// - in a multi-word phrase **at most one word may be fuzzy**; the rest must match exactly.
+    /// - in a multi-word phrase **at most one word may be fuzzy**; the rest must match exactly;
+    /// - the word must **not be an ordinary one** (`ordinaryWords`): with "Marco" in the
+    ///   vocabulary, "la marca" is still the brand.
     ///
     /// A zero-vowel-difference match is still possible and means the words differ only by a
     /// doubled letter ("Dictarri" → "Dictari").
@@ -491,6 +617,7 @@ struct VocabularyCorrector: Sendable {
             guard fuzzyWords <= 1 else { return false }
             guard word.count >= Rules.minimumFuzzyLength else { return false }
             guard skeletons[index + i] == pattern.skeletons[i] else { return false }
+            guard !ordinaryWords.contains(word) else { return false }
 
             let a = Array(vowelSeqs[index + i])
             let b = Array(pattern.vowelSeqs[i])
@@ -520,7 +647,8 @@ struct VocabularyCorrector: Sendable {
         }
         if let first = original.first, first.isUppercase,
            let head = replacement.first, head.isLowercase {
-            return head.uppercased() + replacement.dropFirst()
+            // Not "IPhone": a term with its own capitals keeps them.
+            return SentenceCase.capitalizingFirst(replacement)
         }
         return replacement
     }
@@ -579,20 +707,20 @@ struct VocabularyCorrector: Sendable {
         return scan
     }
 
-    /// The words of a phrase, using the same rules as `split`.
-    private static func words(in text: String) -> [String] {
-        split(text).words
-    }
-
-    /// Only a single space or hyphen may sit between the words of a matched phrase, so
-    /// "custom vocabulary" does not match across a full stop or a line break.
-    private static func gapsAreJoinable(_ scan: Scan, from index: Int, count: Int) -> Bool {
-        guard count > 1 else { return true }
-        for k in 1..<count {
-            let gap = scan.separators[index + k]
-            guard gap == " " || gap == "-" else { return false }
+    /// Only a single space or hyphen may sit between the words of a matched phrase, or whatever
+    /// the spelling itself has there ("Node.js", "L'Oréal"), so "custom vocabulary" does not match
+    /// across a full stop or a line break.
+    private static func gapsAreJoinable(_ scan: Scan, from index: Int, gaps: [String]) -> Bool {
+        for k in gaps.indices {
+            let gap = scan.separators[index + k + 1]
+            guard gap == " " || gap == "-" || straightQuotes(gap) == gaps[k] else { return false }
         }
         return true
+    }
+
+    /// The model writes both apostrophes, so does the user.
+    private static func straightQuotes(_ gap: String) -> String {
+        gap.replacingOccurrences(of: "’", with: "'")
     }
 
     /// The original text of a window, separators included.

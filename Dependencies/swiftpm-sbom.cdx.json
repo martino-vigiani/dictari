@@ -2,11 +2,11 @@
   "bomFormat" : "CycloneDX",
   "components" : [
     {
-      "bom-ref" : "swiftpm:fluidaudio@0.17.7#503b4bd1bbf7220882de39fe8ae6716aae4132da",
+      "bom-ref" : "swiftpm:fluidaudio@0.18.8#7e73ea3099706a21cf06e478c4440d1e9cdd0830",
       "externalReferences" : [
         {
           "type" : "vcs",
-          "url" : "https://github.com/FluidInference/FluidAudio#503b4bd1bbf7220882de39fe8ae6716aae4132da"
+          "url" : "https://github.com/FluidInference/FluidAudio#7e73ea3099706a21cf06e478c4440d1e9cdd0830"
         }
       ],
       "name" : "fluidaudio",
@@ -17,7 +17,7 @@
         },
         {
           "name" : "dictari:git-revision",
-          "value" : "503b4bd1bbf7220882de39fe8ae6716aae4132da"
+          "value" : "7e73ea3099706a21cf06e478c4440d1e9cdd0830"
         },
         {
           "name" : "dictari:source-location",
@@ -25,14 +25,14 @@
         }
       ],
       "type" : "library",
-      "version" : "0.17.7"
+      "version" : "0.18.8"
     },
     {
-      "bom-ref" : "swiftpm:sparkle@2.10.0#eef1a539a373c1f1a320624b1130fc5de7b2e100",
+      "bom-ref" : "swiftpm:sparkle@2.11.1#7653e0fd5fedeac1951de8059ca891396f8b808c",
       "externalReferences" : [
         {
           "type" : "vcs",
-          "url" : "https://github.com/sparkle-project/Sparkle#eef1a539a373c1f1a320624b1130fc5de7b2e100"
+          "url" : "https://github.com/sparkle-project/Sparkle#7653e0fd5fedeac1951de8059ca891396f8b808c"
         }
       ],
       "name" : "sparkle",
@@ -43,7 +43,7 @@
         },
         {
           "name" : "dictari:git-revision",
-          "value" : "eef1a539a373c1f1a320624b1130fc5de7b2e100"
+          "value" : "7653e0fd5fedeac1951de8059ca891396f8b808c"
         },
         {
           "name" : "dictari:source-location",
@@ -51,7 +51,7 @@
         }
       ],
       "type" : "library",
-      "version" : "2.10.0"
+      "version" : "2.11.1"
     },
     {
       "bom-ref" : "swiftpm:swift-argument-parser@1.8.2#6a52f3251125d74daf04fcbd5e6f08a75d074382",
@@ -265,8 +265,8 @@
   "dependencies" : [
     {
       "dependsOn" : [
-        "swiftpm:fluidaudio@0.17.7#503b4bd1bbf7220882de39fe8ae6716aae4132da",
-        "swiftpm:sparkle@2.10.0#eef1a539a373c1f1a320624b1130fc5de7b2e100",
+        "swiftpm:fluidaudio@0.18.8#7e73ea3099706a21cf06e478c4440d1e9cdd0830",
+        "swiftpm:sparkle@2.11.1#7653e0fd5fedeac1951de8059ca891396f8b808c",
         "swiftpm:swift-transformers@1.1.9#150169bfba0889c229a2ce7494cf8949f18e6906",
         "swiftpm:whisperkit@0.18.0#e2adabbe7d98dc4d0ab9a5b75424ecc42a9cdbef"
       ],
@@ -282,7 +282,7 @@
     "properties" : [
       {
         "name" : "dictari:swiftpm-lock-sha256",
-        "value" : "e0cb0f37c00a0c145ae638e564c139bf7851a56eb505d3b1fb2195a9c4d4640e"
+        "value" : "3de257e91ef954c2799bcf031e6f06c61ae5321d8556ba4b23474643ef4875ce"
       },
       {
         "name" : "dictari:swiftpm-resolved-format",

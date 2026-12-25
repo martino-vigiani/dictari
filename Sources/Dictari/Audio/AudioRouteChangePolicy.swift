@@ -88,11 +88,14 @@ enum TapFormatDecision: Equatable, Sendable {
 /// room never produces exact zero (its noise floor is always above it), so this cannot fire on a
 /// user who simply has not started speaking yet.
 enum SilentInputDecision: Equatable, Sendable {
-    /// The input is live, or switching would not help: leave the session alone.
+    /// The input is live: leave the session alone.
     case keepListening
+    /// Nothing is arriving and switching is not possible, or did not help: say so and go on
+    /// recording. A muted or noise-gated input can still wake up, so this is never the end.
+    case reportSilence
     /// The Bluetooth input is dead: carry on this session on the Mac's built-in microphone.
     /// The user's choice ("System Default" or a named device) is untouched; the next session
-    /// follows it again.
+    /// follows it again, unless `DeadInputMemory` has seen it fail repeatedly.
     case fallBackToBuiltInMicrophone
 
     static func decide(
@@ -102,9 +105,61 @@ enum SilentInputDecision: Equatable, Sendable {
         samplesReceived: Int,
         peakMagnitude: Float
     ) -> SilentInputDecision {
-        guard inputIsBluetooth, builtInMicrophoneAvailable, !alreadyFellBack else { return .keepListening }
-        let inputIsDead = samplesReceived == 0 || peakMagnitude == 0
-        return inputIsDead ? .fallBackToBuiltInMicrophone : .keepListening
+        guard samplesReceived == 0 || peakMagnitude == 0 else { return .keepListening }
+        return inputIsBluetooth && builtInMicrophoneAvailable && !alreadyFellBack
+            ? .fallBackToBuiltInMicrophone : .reportSilence
+    }
+}
+
+/// Remembers a Bluetooth input that keeps being dead, so the dictations that follow start on the
+/// built-in microphone instead of each losing its first two seconds again.
+///
+/// Deliberately short and hard to trip. Putting the AirPod back in the ear changes nothing macOS
+/// reports, so a long memory would pin the user to the wrong microphone; and one failure may
+/// only be a slow wake. After the lifetime the input is tried again, and one more failure is then
+/// enough to skip it for another round.
+struct DeadInputMemory: Equatable, Sendable {
+    static let failuresNeeded = 2
+    static let lifetimeSeconds: TimeInterval = 120
+
+    private var device: UInt32?
+    private var failures = 0
+    private var lastFailure: TimeInterval = 0
+
+    /// `time` is on the system uptime clock.
+    mutating func noteDead(_ device: UInt32, at time: TimeInterval) {
+        failures = device == self.device ? failures + 1 : 1
+        self.device = device
+        lastFailure = time
+    }
+
+    func shouldSkip(_ candidate: @autoclosure () -> UInt32?, at time: TimeInterval) -> Bool {
+        guard failures >= Self.failuresNeeded, let device,
+              time - lastFailure < Self.lifetimeSeconds else { return false }
+        return candidate() == device
+    }
+}
+
+/// Whether what the user says is being heard yet.
+///
+/// AirPods Pro deliver exact zeros until their call link is up, 0.6 s after `start()`, so a start
+/// cue played at once invites the user to speak into nothing. Any other microphone is heard from
+/// the first buffer.
+enum InputLiveness {
+    static func isLive(inputIsBluetooth: Bool, peakMagnitude: Float, waitIsOver: Bool) -> Bool {
+        !inputIsBluetooth || peakMagnitude > 0 || waitIsOver
+    }
+}
+
+/// Whether the engine has to be replaced before the next session can use the input the user wants.
+///
+/// Setting a device on the engine's input is one way: with nothing chosen ("System Default", or a
+/// chosen microphone that is gone) the engine would go on recording from the last device it was
+/// given. Setting the default device explicitly is not an option either, because it can deliver
+/// silence (see `applyInputDevice`), so only a new engine follows the default again.
+enum InputBindingDecision {
+    static func needsFreshGraph(boundDevice: UInt32?, wantedDevice: UInt32?) -> Bool {
+        boundDevice != nil && wantedDevice == nil
     }
 }
 
