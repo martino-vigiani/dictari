@@ -706,7 +706,9 @@ main() {
   fi
 
   # Pass 2 mutates only after every pre-existing asset has proved immutable.
-  for artifact in "${missing_artifacts[@]}"; do
+  # Nothing is missing when an interrupted publication is resumed. macOS bash 3.2 treats an empty
+  # array as unset under `set -u`, hence the guarded expansion.
+  for artifact in ${missing_artifacts[@]+"${missing_artifacts[@]}"}; do
     "$GH_BIN" release upload "$UPDATE_TAG" --repo "$UPDATE_REPO" "$artifact"
   done
 
