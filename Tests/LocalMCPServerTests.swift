@@ -155,6 +155,39 @@ final class LocalMCPServerTests: XCTestCase {
             .write(to: root.appendingPathComponent("settings.json"), options: .atomic)
     }
 
+    // Regression: anything but a full internet date-time was silently ignored, so "since
+    // 2026-05-09" returned the whole history as if no limit had been asked for.
+    func testDateLimitsAcceptPlainDatesAndRejectUnreadableOnes() throws {
+        // The two entries are on 2026-04-27 and 2026-05-09 UTC.
+        XCTAssertEqual(try call("search_transcripts", arguments: ["since": "2026-05-04"])["total"] as? Int, 1)
+        XCTAssertEqual(try call("search_transcripts", arguments: ["until": "2026-05-04"])["total"] as? Int, 1)
+        XCTAssertEqual(try call("get_statistics", arguments: ["since": "2026-05-20"])["sessions"] as? Int, 0)
+        XCTAssertEqual(try call("search_transcripts", arguments: ["since": ""])["total"] as? Int, 2)
+
+        for value in ["last week", "2026-13-40"] {
+            let response = try request(method: "tools/call", parameters: [
+                "name": "search_transcripts", "arguments": ["since": value],
+            ])
+            let result = try XCTUnwrap(response["result"] as? [String: Any])
+            XCTAssertEqual(result["isError"] as? Bool, true, value)
+        }
+    }
+
+    func testDateFormats() throws {
+        let rome = try XCTUnwrap(TimeZone(identifier: "Europe/Rome"))
+        func seconds(_ string: String, endOfDay: Bool = false) -> TimeInterval? {
+            LocalMCPService.date(from: string, endOfDay: endOfDay, timeZone: rome)?.timeIntervalSince1970
+        }
+        let noonUTC: TimeInterval = 1_780_315_200 // 2026-06-01T12:00:00Z
+        XCTAssertEqual(seconds("2026-06-01T12:00:00Z"), noonUTC)
+        XCTAssertEqual(try XCTUnwrap(seconds("2026-06-01T12:00:00.250Z")), noonUTC + 0.25, accuracy: 0.001)
+        XCTAssertEqual(seconds("2026-06-01T14:00:00"), noonUTC)
+        XCTAssertEqual(seconds("2026-06-01 14:00"), noonUTC)
+        XCTAssertEqual(seconds("2026-06-01"), noonUTC - 14 * 3_600)
+        XCTAssertEqual(try XCTUnwrap(seconds("2026-06-01", endOfDay: true)), noonUTC + 10 * 3_600, accuracy: 0.01)
+        XCTAssertNil(seconds("01/06/2026"))
+    }
+
     private func request(method: String, parameters: [String: Any]? = nil) throws -> [String: Any] {
         var message: [String: Any] = ["jsonrpc": "2.0", "id": 1, "method": method]
         if let parameters { message["params"] = parameters }
