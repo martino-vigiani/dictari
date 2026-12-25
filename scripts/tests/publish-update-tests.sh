@@ -146,6 +146,24 @@ feed_line="$(marker_line '# Publish last with the SHA captured before any work')
   && probe_line < feed_line )) \
   || fail 'unsafe publication ordering in main()'
 
+# Resuming an interrupted publication finds every asset already uploaded. The upload loop must then
+# do nothing; under `set -u`, bash 3.2 aborts on a plain expansion of an empty array.
+upload_loop="$(sed -n '/# Pass 2 mutates/,/^  done$/p' "$PUBLISH_SCRIPT")"
+[[ -n "$upload_loop" ]] || fail 'the upload loop was not found'
+resume_uploads() {
+  local -a missing_artifacts
+  missing_artifacts=("$@")
+  eval "$upload_loop"
+}
+UPDATE_TAG='updates' UPDATE_REPO='example/dictari'
+fake_upload() { echo "$*" >> "$TEST_ROOT/uploads.log"; }
+GH_BIN=fake_upload
+: > "$TEST_ROOT/uploads.log"
+(resume_uploads) || fail 'a resumed publication with nothing left to upload aborts'
+assert_equal "$(wc -l < "$TEST_ROOT/uploads.log" | tr -d ' ')" '0'
+(resume_uploads "$TEST_ROOT/one file.dmg" "$TEST_ROOT/two.delta")
+assert_equal "$(wc -l < "$TEST_ROOT/uploads.log" | tr -d ' ')" '2'
+
 if grep -q -- '--clobber\|EXISTING_SHA' "$PUBLISH_SCRIPT"; then
   fail 'publisher contains a mutable upload or a fresh pre-PUT SHA lookup'
 fi
