@@ -345,27 +345,6 @@ struct HistorySettingsView: View {
     }
 }
 
-// MARK: - Entry row
-
-/// A no-speech event is a status, not transcript content. Share its appearance with Recents.
-struct NoSpeechHistoryLabel: View {
-    var body: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "waveform.slash")
-                .symbolRenderingMode(.monochrome)
-                .accessibilityHidden(true)
-            Text("No speech detected")
-                .lineLimit(1)
-        }
-        .font(Typo.secondary)
-        .foregroundStyle(Mono.secondaryText)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .background(Mono.hover, in: Capsule())
-        .accessibilityElement(children: .combine)
-    }
-}
-
 // MARK: - Empty state
 
 private struct HistoryEmptyStateView: View {

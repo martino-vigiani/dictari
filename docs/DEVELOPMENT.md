@@ -49,7 +49,7 @@ Reach settings without the menu bar: `DICTARI_OPEN_SETTINGS=1 open -a Dictari` (
 xcodebuild -project Dictari.xcodeproj -scheme Dictari -destination 'platform=macOS,arch=arm64' test
 # single class / single test
 xcodebuild ... test -only-testing:DictariTests/TranscriptionEngineTests
-xcodebuild ... test -only-testing:DictariTests/HotkeyMatchingTests/testSwallowsTheCancelShortcut
+xcodebuild ... test -only-testing:DictariTests/HotkeyRoutingTests
 ```
 
 The test target is **host-less by design**: it compiles a hand-picked subset of `Sources/` directly

@@ -332,14 +332,6 @@ final class HistoryStore {
         if entries.count != before { save() }
     }
 
-    func search(_ query: String) -> [HistoryEntry] {
-        guard !query.isEmpty else { return entries }
-        return entries.filter {
-            $0.text.localizedCaseInsensitiveContains(query)
-                || $0.correctedText?.localizedCaseInsensitiveContains(query) == true
-        }
-    }
-
     private func load() {
         let loaded = ProtectedJSONLoad.read([HistoryEntry].self, from: fileURL)
         loadWarning = loaded.warning
@@ -530,14 +522,6 @@ struct DashboardMetrics: Sendable, Equatable {
     var longestStreakDays = 0
     /// Complete range buckets, oldest first — including empty bands for the usage chart.
     var chartBuckets: [DashboardChartBucket] = []
-
-    static func == (lhs: DashboardMetrics, rhs: DashboardMetrics) -> Bool {
-        lhs.wordsDictated == rhs.wordsDictated && lhs.sessions == rhs.sessions &&
-        lhs.speechSeconds == rhs.speechSeconds && lhs.timeSavedSeconds == rhs.timeSavedSeconds &&
-        lhs.avgLatencyMs == rhs.avgLatencyMs && lhs.mostUsedApp == rhs.mostUsedApp &&
-        lhs.currentStreakDays == rhs.currentStreakDays && lhs.longestStreakDays == rhs.longestStreakDays &&
-        lhs.chartBuckets == rhs.chartBuckets
-    }
 }
 
 enum Stats {

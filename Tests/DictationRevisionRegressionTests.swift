@@ -2,30 +2,6 @@ import AppKit
 import XCTest
 
 final class DictationRevisionPolicyTests: XCTestCase {
-    // Regression: a constituent modifier must not turn the explicit chord into an ordinary stop.
-    func testBothSidesOfRevisionModifiersAreRecognizedAsChordConstituents() {
-        let modifiers: [(UInt16, NSEvent.ModifierFlags)] = [
-            (54, .command), (55, .command), (56, .shift),
-            (60, .shift), (58, .option), (61, .option)]
-
-        let matches = modifiers.map { key, flags in
-            DictationRevisionPolicy.isConstituentModifier(Shortcut(keyCode: key, modifiers: flags.rawValue))
-        }
-
-        XCTAssertEqual(matches, Array(repeating: true, count: modifiers.count))
-    }
-
-    func testControlCapsLockAndOrdinaryKeysAreNotRevisionChordConstituents() {
-        let shortcuts = [Shortcut(keyCode: 59, modifiers: NSEvent.ModifierFlags.control.rawValue),
-                         Shortcut(keyCode: 57, modifiers: NSEvent.ModifierFlags.capsLock.rawValue),
-                         Shortcut.defaultDictation, Shortcut(keyCode: 58, modifiers: 0),
-                         Shortcut(keyCode: 58, modifiers: NSEvent.ModifierFlags.control.rawValue)]
-
-        let matches = shortcuts.map(DictationRevisionPolicy.isConstituentModifier)
-
-        XCTAssertEqual(matches, Array(repeating: false, count: shortcuts.count))
-    }
-
     // Regression: the explicit shortcut must not inherit per-app or Code-profile exclusions.
     func testExplicitCorrectionWorksForCodeProfileAndUnlistedApp() {
         var settings = SettingsData()

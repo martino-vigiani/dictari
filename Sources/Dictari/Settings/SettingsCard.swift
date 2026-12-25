@@ -13,8 +13,7 @@ import SwiftUI
 //   (a profile name, an error from the system) or for text already localized at its source
 //   with `String(localized:)`. A runtime `String` is never looked up in the catalog, so a
 //   profile called "Default" cannot be "translated" by accident.
-// Components with two texts accept a literal or a `String` in each slot independently. When
-// both are `String`s the call must say so with `verbatim:`. The `String` overloads are
+// Components with two texts accept a literal or a `String` in each slot independently. The `String` overloads are
 // `@_disfavoredOverload`, so a literal always picks the localized one — the same rule
 // SwiftUI's own `Text` uses.
 
@@ -45,12 +44,6 @@ struct SettingsCard<Content: View>: View {
     @_disfavoredOverload
     init(title: LocalizedStringKey? = nil, footer: String?, @ViewBuilder content: @escaping () -> Content) {
         self.init(titleText: title.map { Text($0) }, footerText: footer.map { Text(verbatim: $0) }, content: content)
-    }
-
-    /// Title and footer both computed at runtime, shown as is.
-    init(verbatimTitle title: String?, footer: String?, @ViewBuilder content: @escaping () -> Content) {
-        self.init(titleText: title.map { Text(verbatim: $0) }, footerText: footer.map { Text(verbatim: $0) },
-                  content: content)
     }
 
     private init(titleText: Text?, footerText: Text?, @ViewBuilder content: @escaping () -> Content) {
@@ -552,12 +545,6 @@ struct SettingsScrollPane<Content: View>: View {
     @_disfavoredOverload
     init(title: LocalizedStringKey? = nil, subtitle: String?, @ViewBuilder content: @escaping () -> Content) {
         self.init(titleText: title.map { Text($0) }, subtitleText: subtitle.map { Text(verbatim: $0) },
-                  content: content)
-    }
-
-    /// Title and subtitle both computed at runtime, shown as is.
-    init(verbatimTitle title: String?, subtitle: String?, @ViewBuilder content: @escaping () -> Content) {
-        self.init(titleText: title.map { Text(verbatim: $0) }, subtitleText: subtitle.map { Text(verbatim: $0) },
                   content: content)
     }
 
