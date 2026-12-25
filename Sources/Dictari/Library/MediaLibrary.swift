@@ -2,12 +2,52 @@ import Foundation
 import Observation
 import ScreenCaptureKit
 
+/// The one call the library makes on a running capture. `MeetingCapture` in the app; tests
+/// inject one that delivers chunks without a stream or a screen-recording grant.
+protocol MeetingRecorder: AnyObject, Sendable {
+    /// Flush what is still open and return every sealed chunk.
+    @MainActor func stop() async -> [MediaSegment]
+}
+
+extension MeetingCapture: MeetingRecorder {}
+
+/// The decisions around one chunk's inference, kept apart from the loop that runs it.
+enum MediaChunkPolicy {
+    /// Parakeet refuses anything under 0.3 s, and both engines pad to their own window anyway.
+    static let minimumInferenceSamples = 16_000
+
+    /// What the engine hears for a short chunk: the same audio followed by silence. The saved
+    /// PCM and the segment's timing never change.
+    static func inferenceInput(_ samples: [Float]) -> [Float] {
+        guard samples.count < minimumInferenceSamples else { return samples }
+        return samples + [Float](repeating: 0, count: minimumInferenceSamples - samples.count)
+    }
+
+    /// One unreadable or refused chunk must not hide the ones after it, so only errors about the
+    /// whole job end it. An engine that hangs or is not loaded ends a file job, but never a live
+    /// recording: the call cannot be repeated, while its saved chunks can be resumed.
+    static func endsJob(_ error: any Error, isRecording: Bool) -> Bool {
+        if error is CancellationError { return true }
+        switch error as? TranscriptionError {
+        case .timedOut, .notReady: return !isRecording
+        default: return false
+        }
+    }
+
+    /// Whether the engine may still be running after `error` reached the caller. The deadline and
+    /// a cancellation answer before the inference returns; any other error comes from its end.
+    static func mayStillRun(after error: any Error) -> Bool {
+        if error is CancellationError { return true }
+        if case .timedOut? = error as? TranscriptionError { return true }
+        return false
+    }
+}
+
 @MainActor @Observable
 final class MediaLibrary {
     private(set) var documents: [MediaDocument] = []
     private(set) var isBusy = false
-    /// Written only here; not private so that a test can stand in for a running capture.
-    var isRecording = false
+    private(set) var isRecording = false
     private(set) var isAnalyzingSpeakers = false
     private(set) var speakerAnalysisProgress: Double?
     @ObservationIgnored private let speakerAnalyzer: any MeetingSpeakerAnalyzing
@@ -15,9 +55,11 @@ final class MediaLibrary {
     private(set) var activeID: UUID?
     private var captureFailed = false
     private(set) var message: String?
+    /// The message about the last failed chunk or save, cleared once a later chunk goes through.
+    @ObservationIgnored private var chunkMessage: String?
     @ObservationIgnored private let archive: MediaArchive
     @ObservationIgnored private var worker: Task<Void, Never>?
-    @ObservationIgnored private var capture: AnyObject?
+    @ObservationIgnored private var capture: (any MeetingRecorder)?
     @ObservationIgnored private var stopTask: Task<[MediaSegment], Never>?
     private(set) var waitingForEngine = false
     @ObservationIgnored private var pendingOperations = Set<UUID>()
@@ -60,15 +102,22 @@ final class MediaLibrary {
 
     func startFile(_ url: URL, engine: any TranscriptionEngine, language: String, corrector: VocabularyCorrector) {
         guard !isBusy else { return }
-        let document = MediaDocument(title: url.deletingPathExtension().lastPathComponent, language: language)
+        var created = MediaDocument(title: url.deletingPathExtension().lastPathComponent, language: language)
+        // On disk before the first chunk: an interrupted decode leaves chunks that look like a
+        // whole recording, and only this flag tells them apart.
+        created.isPartial = true
+        let document = created
         begin(document)
         worker = Task { [self] in
             do {
                 try await persist()
                 let archive = archive
                 let decoder = Task.detached(priority: .utility) { try await MediaFileDecoder.decode(url: url, document: document, archive: archive) }
-                let decoded = try await withTaskCancellationHandler { try await decoder.value } onCancel: { decoder.cancel() }
+                var decoded = try await withTaskCancellationHandler { try await decoder.value } onCancel: { decoder.cancel() }
+                decoded.isPartial = nil
                 replace(decoded)
+                // Before any inference: a crash from here on must not call a whole file partial.
+                try await persist()
                 try await process(engine: engine, corrector: corrector)
             } catch { await fail(error) }
             finish()
@@ -76,17 +125,30 @@ final class MediaLibrary {
     }
 
     func startMeeting(application: SCRunningApplication, microphone: Bool, engine: any TranscriptionEngine, language: String, corrector: VocabularyCorrector) {
-        guard !isBusy else { return }
+        let archive = archive
         // Stored in English on purpose (see `MediaDocument.displayTitle`): the title is saved
         // data, and the interface language can change after the meeting.
-        let document = MediaDocument(title: "Meeting — " + application.applicationName, language: language)
+        record(title: "Meeting — " + application.applicationName, engine: engine, language: language, corrector: corrector,
+               makeRecorder: { MeetingCapture(archive: archive, documentID: $0, onSegment: $1, onError: $2) },
+               start: { try await $0.start(application: application, microphone: microphone) })
+    }
+
+    /// A live recording from any recorder. It has to be stored before it starts: an error during
+    /// the start stops it through `stopMeeting()`.
+    func record<Recorder: MeetingRecorder>(
+        title: String, engine: any TranscriptionEngine, language: String, corrector: VocabularyCorrector,
+        makeRecorder: @escaping @MainActor (UUID, @escaping @Sendable (MediaSegment) -> Void, @escaping @Sendable (String) -> Void) -> Recorder,
+        start: @escaping @MainActor (Recorder) async throws -> Void
+    ) {
+        guard !isBusy else { return }
+        let document = MediaDocument(title: title, language: language)
         begin(document)
         worker = Task { [self] in
             do {
                 try await persist()
-                let recorder = MeetingCapture(archive: archive, documentID: document.id, onSegment: { [weak self] segment in
+                let recorder = makeRecorder(document.id, { [weak self] segment in
                     Task { @MainActor [weak self] in self?.append(segment, documentID: document.id) }
-                }, onError: { [weak self] error in
+                }, { [weak self] error in
                     Task { @MainActor [weak self] in
                         guard let self, self.activeID == document.id else { return }
                         self.message = error
@@ -95,7 +157,7 @@ final class MediaLibrary {
                     }
                 })
                 capture = recorder
-                try await recorder.start(application: application, microphone: microphone)
+                try await start(recorder)
                 try Task.checkCancellation()
                 guard !captureFailed else { throw MediaArchiveError.decodeFailed }
                 isRecording = true
@@ -158,7 +220,7 @@ final class MediaLibrary {
 
     func stopMeeting() async {
         // Keep recording true until capture has flushed its last chunks.
-        if stopTask == nil, let recorder = capture as? MeetingCapture {
+        if stopTask == nil, let recorder = capture {
             capture = nil
             stopTask = Task { await recorder.stop() }
         }
@@ -197,6 +259,7 @@ final class MediaLibrary {
         message = nil
         stopTask = nil
         captureFailed = false
+        chunkMessage = nil
         lastSave = nil
         replace(document)
     }
@@ -257,75 +320,108 @@ final class MediaLibrary {
     private func process(engine: any TranscriptionEngine, corrector: VocabularyCorrector) async throws {
         while let index = activeIndex {
             try Task.checkCancellation()
-            if let next = documents[index].segments.firstIndex(where: { $0.text == nil && $0.error == nil }) {
+            let next = documents[index].segments.firstIndex(where: { $0.text == nil && $0.error == nil })
+            // `pendingOperations` is only non-empty here after a deadline during a recording: the
+            // engine is still inside the old inference and must not get a second one.
+            if let next, pendingOperations.isEmpty {
                 documents[index].status = isRecording ? "Recording and transcribing" : "Transcribing"
                 let segment = documents[index].segments[next]
                 let document = documents[index]
-                let archive = archive
-                let samples: [Float]
                 do {
-                    samples = try await Task.detached { try archive.samples(segment, documentID: document.id) }.value
-                } catch {
-                    await waitForRecordingToEnd(after: error)
-                    throw error
-                }
-                if MediaAudioActivity.isDigitalSilence(samples) {
-                    documents[index].segments[next].text = ""
-                    try await persistIfDue()
-                    continue
-                }
-                // Parakeet refuses anything under 300 ms, and the end of a file or of a meeting is
-                // often shorter. An error here would stop the whole document, on every Resume.
-                let shortfall = BackgroundTranscriptionSession.minimumDecodeSamples - samples.count
-                let audio = shortfall > 0 ? samples + [Float](repeating: 0, count: shortfall) : samples
-                do {
-                    let token = UUID()
-                    pendingOperations.insert(token)
-                    let text = try await TranscriptionDeadline.run(for: inferenceTimeout, onOperationFinished: { [weak self] in
-                        Task { @MainActor [weak self] in
-                            guard let self else { return }
-                            self.pendingOperations.remove(token)
-                            if self.worker == nil && self.pendingOperations.isEmpty && self.isBusy { self.finish() }
-                        }
-                    }) {
-                        try await engine.transcribe(samples: audio, language: document.language)
-                    }
-                    try Task.checkCancellation()
-                    documents[index].segments[next].text = corrector.correct(text).trimmingCharacters(in: .whitespacesAndNewlines)
-                    try await persistIfDue()
+                    documents[index].segments[next].text = try await transcribe(segment, of: document, engine: engine, corrector: corrector)
+                    if chunkMessage != nil, message == chunkMessage { message = nil }
+                    chunkMessage = nil
                 } catch {
                     documents[index].segments[next].error = error.localizedDescription
-                    await waitForRecordingToEnd(after: error)
-                    throw error
+                    if MediaChunkPolicy.endsJob(error, isRecording: isRecording) { throw error }
+                    if isRecording { showWhileRecording(error) }
+                }
+                do { try await persistIfDue() } catch {
+                    // Text that could not be written must not end a meeting: the audio still to
+                    // come would be lost, and the next chunk saves again.
+                    guard isRecording, !(error is CancellationError) else { throw error }
+                    showWhileRecording(error)
                 }
             } else if isRecording {
                 documents[index].status = "Recording — waiting for next audio segment"
-                // Capture callbacks wake the worker. Silence causes no periodic task
-                // wakeups and no inference until a real segment arrives or recording stops.
+                // Capture callbacks wake the worker, and so does an overdue inference when it
+                // returns. Silence causes no periodic task wakeups and no inference until a real
+                // segment arrives or recording stops.
                 await withCheckedContinuation { segmentWaiter = $0 }
+            } else if next != nil {
+                // The recording ended with the engine still stuck; Resume finishes the rest.
+                throw TranscriptionError.timedOut
             } else {
-                documents[index].status = captureFailed ? "Interrupted — capture error" : (documents[index].segments.isEmpty ? "No audio" : "Completed")
+                let segments = documents[index].segments
+                let failed = segments.first { $0.text == nil }
+                if captureFailed {
+                    documents[index].status = "Interrupted — capture error"
+                } else if let failed {
+                    documents[index].status = "Interrupted — audio retained"
+                    message = failed.error
+                } else if documents[index].isPartial == true {
+                    documents[index].status = "Interrupted — audio retained"
+                    message = Self.partialFileMessage
+                } else {
+                    documents[index].status = segments.isEmpty ? "No audio" : "Completed"
+                }
                 try await persist()
                 return
             }
         }
     }
-    /// A model error must not end a meeting: what is said next could never be recorded again,
-    /// while saved audio can be transcribed later with Resume.
-    private func waitForRecordingToEnd(after error: Error) async {
-        guard isRecording, !Task.isCancelled else { return }
-        message = error.localizedDescription
-        while isRecording, !Task.isCancelled {
-            if let index = activeIndex { documents[index].status = "Recording — waiting for next audio segment" }
-            await withCheckedContinuation { segmentWaiter = $0 }
+
+    /// A failed capture has already said so, and it matters more: the recording ended early.
+    private func showWhileRecording(_ error: any Error) {
+        guard !captureFailed else { return }
+        chunkMessage = error.localizedDescription
+        message = chunkMessage
+    }
+
+    /// The text of one saved chunk, "" for digital silence.
+    private func transcribe(_ segment: MediaSegment, of document: MediaDocument,
+                            engine: any TranscriptionEngine, corrector: VocabularyCorrector) async throws -> String {
+        let archive = archive
+        let samples = try await Task.detached { try archive.samples(segment, documentID: document.id) }.value
+        if MediaAudioActivity.isDigitalSilence(samples) { return "" }
+        let input = MediaChunkPolicy.inferenceInput(samples)
+        let token = UUID()
+        pendingOperations.insert(token)
+        do {
+            // The suspending clock stops while the Mac sleeps. With the default one, closing the
+            // lid for a minute made the inference look overdue on wake.
+            let text = try await TranscriptionDeadline.run(for: inferenceTimeout, sleep: { try await Task.sleep(for: $0, clock: .suspending) }, onOperationFinished: { [weak self] in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.pendingOperations.remove(token)
+                    if self.worker == nil && self.pendingOperations.isEmpty && self.isBusy { self.finish() }
+                    else { self.wakeSegmentWaiter() }
+                }
+            }) {
+                try await engine.transcribe(samples: input, language: document.language)
+            }
+            // The inference has returned; its callback may still be waiting for the main actor.
+            pendingOperations.remove(token)
+            try Task.checkCancellation()
+            return corrector.correct(text).trimmingCharacters(in: .whitespacesAndNewlines)
+        } catch {
+            if !MediaChunkPolicy.mayStillRun(after: error) { pendingOperations.remove(token) }
+            throw error
         }
     }
+
+    private static var partialFileMessage: String {
+        String(localized: "Only part of this file was read. Import it again for the full transcript.",
+               comment: "Files & Meetings: importing the file was interrupted before it was read to the end")
+    }
+
     private func fail(_ error: Error) async {
         // A failed capture has already said so, and it matters more: the recording ended early.
         if !captureFailed {
-            message = error is CancellationError
-                ? String(localized: "Stopped. You can resume the saved audio.", comment: "Files & Meetings: processing was cancelled")
-                : error.localizedDescription
+            let stopped = activeIndex.map { documents[$0].isPartial == true } == true
+                ? Self.partialFileMessage
+                : String(localized: "Stopped. You can resume the saved audio.", comment: "Files & Meetings: processing was cancelled")
+            message = error is CancellationError ? stopped : error.localizedDescription
         }
         guard let index = activeIndex else { return }
         let archive = archive

@@ -18,7 +18,8 @@ import SwiftUI
 final class SettingsPerfProbe: NSObject {
     static var outputPath: String? { ProcessInfo.processInfo.environment["DICTARI_SETTINGS_PERF"] }
     /// DICTARI_SETTINGS_SNAPSHOT=/dir renders every page (and its scrolled-down screens) to PNG
-    /// instead of measuring — for checking translations without opening the app on screen:
+    /// instead of measuring — for checking translations without opening the app on screen.
+    /// The pill's states land beside them as 98-pill-<state>-<style>.png:
     ///   DICTARI_SETTINGS_SNAPSHOT=/tmp/de …/Dictari -AppleLanguages '(de)'
     static var snapshotDirectory: String? { ProcessInfo.processInfo.environment["DICTARI_SETTINGS_SNAPSHOT"] }
     static var isRequested: Bool { outputPath != nil || snapshotDirectory != nil }
@@ -90,6 +91,8 @@ final class SettingsPerfProbe: NSObject {
             Task { @MainActor in
                 try? await Task.sleep(for: .seconds(2))
                 await snapshot(into: URL(fileURLWithPath: directory))
+                // Last: it leaves the coordinator pretending that a model is ready.
+                await snapshotPill(into: URL(fileURLWithPath: directory))
                 exit(0)
             }
             return
@@ -228,6 +231,49 @@ final class SettingsPerfProbe: NSObject {
                 write(directory.appendingPathComponent("99-sidebar-scrolled-\(step + 1).png"))
             }
         }
+    }
+
+    /// Every state of the pill, on grey because the pill itself is black. Rendered from the view
+    /// alone: its panel, the shortcuts and the microphone never exist here.
+    private func snapshotPill(into directory: URL) async {
+        let failure = DictationRecovery.localizedFailureDescription
+        let timedOut = TranscriptionError.timedOut.localizedDescription
+        let copyFailed = String(localized: "Copy failed — transcript saved in History", comment: "Pill error")
+        let states: [(name: String, state: DictationState, offer: PillOffer?)] = [
+            ("idle", .idle, nil),
+            ("listening", .listening, nil),
+            ("listening-no-sound", .listening, nil),
+            ("transcribing", .transcribing, nil),
+            ("discarded", .cancelled, .undoDiscard),
+            ("copied", .success(.copiedToClipboard), nil),
+            ("error-no-audio", .error(failure("No audio from the mic")), nil),
+            ("error-no-speech", .error(failure("No speech detected")), nil),
+            ("error-copy-failed", .error(copyFailed), nil),
+            ("error-too-far", .error(failure("Too far from the mic")), nil),
+            ("error-too-far-retry", .error(failure("Too far from the mic")), .retryTranscription),
+            ("error-model-loading", .error(failure("Model still loading")), nil),
+            ("error-model-loading-retry", .error(failure("Model still loading")), .retryTranscription),
+            ("error-timed-out", .error(timedOut), nil),
+            ("error-timed-out-retry", .error(timedOut), .retryTranscription),
+        ]
+        let chosenStyle = coordinator.settings.data.pillStyle
+        for style in PillStyle.allCases {
+            // The orb has a face of its own only while listening.
+            for (name, state, offer) in states where style != .orb || state == .listening {
+                coordinator.presentPillSnapshot(state, style: style, offer: offer,
+                                                noSound: name == "listening-no-sound",
+                                                transcript: "Ciao, possiamo spostare la riunione a domani alle 10?")
+                let renderer = ImageRenderer(content: PillView().environment(coordinator)
+                    .background(Color(white: 0.55)))
+                renderer.scale = 2
+                guard let image = renderer.cgImage else { continue }
+                try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?
+                    .write(to: directory.appendingPathComponent("98-pill-\(name)-\(style.rawValue).png"))
+            }
+        }
+        // The style is a stored setting: put it back before the process ends.
+        coordinator.settings.data.pillStyle = chosenStyle
+        try? await coordinator.settings.flushPendingWrites()
     }
 
     /// Draws the whole frame view, title bar and traffic lights included, not just the content.

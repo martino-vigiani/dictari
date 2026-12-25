@@ -16,6 +16,12 @@ import NaturalLanguage
 ///   of time" stay prose.
 /// - Any command preceded by an article/determiner ("il punto", "a comma", "der Punkt",
 ///   "i due punti") is treated as prose: a spoken command is never introduced by an article.
+/// - An adjective can sit between the two ("un buon punto", "the Victorian period"). "Article
+///   plus any word" would swallow the commonest command of all ("ho parlato con il cliente
+///   punto"), so the adjectives are listed per command, and count only right after an article or
+///   at the start of a sentence: "il mese prossimo punto" still ends the sentence.
+/// - Some of those words also end a sentence of their own ("ecco cosa abbiamo", "la seconda"):
+///   see `loneWords` and `replies`.
 /// - The ASR model often surrounds a spoken command with its own pause punctuation
 ///   ("Ciao, virgola, come stai"); that punctuation is dropped so the command wins and no
 ///   ",," or ". ." appears. Punctuation emitted by an earlier command is never stripped.
@@ -149,12 +155,26 @@ enum SpokenFormatting {
         let lang: Lang
         /// Preceding words that turn the phrase into prose (beyond the language determiners).
         let blockedAfter: Set<String>
+        /// Two-word endings of a sentence that lift `blockedAfter`: "come va | a capo".
+        let allowedAfter: Set<String>
+        /// Adjectives that turn the phrase into prose when a word of `leads` comes before them.
+        let modifiers: Set<String>
+        let leads: Set<String>
+        /// Words of the two lists above that also end a sentence of their own. After them a mark is
+        /// spoken when a line break follows it ("ecco cosa abbiamo due punti a capo"), and a line
+        /// break is, unless one of `complements` follows ("la tua nuova riga di codice").
+        let loneWords: Set<String>
+        let complements: Set<String>
+        /// Adjectives that are a whole answer: "Vero punto" ends it, "Prossimo punto" is a heading.
+        let replies: Set<String>
         /// Following words that turn the phrase into prose ("a capo del progetto").
         let blockedBefore: Set<String>
+        /// "À la ligne 42" names a line instead of starting one.
+        let namesALine: Bool
     }
 
     /// Spelled-out digits, folded, so "zero virgola cinque" and "Null Komma fünf" stay decimals.
-    fileprivate static let numberWords: Set<String> = Set([
+    fileprivate static let digitWords: Set<String> = Set([
         "zero", "uno", "due", "tre", "quattro", "cinque", "sei", "sette", "otto", "nove", "dieci",
         "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
         "null", "eins", "zwei", "drei", "vier", "fünf", "sechs", "sieben", "acht", "neun", "zehn",
@@ -165,6 +185,56 @@ enum SpokenFormatting {
         "нуль", "чотири", "п'ять", "шість", "сім", "вісім", "дев'ять",
     ].map(fold))
 
+    /// Eleven to a hundred, per language: "once" is eleven in Spanish and an everyday word in
+    /// English. Thousands are left out ("grazie mille virgola due cose"). Italian, German and
+    /// Spanish write 21–99 as one word, so those are spelled out as whole words: "venti" is also
+    /// the start of "ventilatore".
+    fileprivate static let largeNumberWords: [Lang: Set<String>] = {
+        var words: [Lang: [String]] = [
+            .it: ["undici", "dodici", "tredici", "quattordici", "quindici", "sedici", "diciassette",
+                  "diciotto", "diciannove", "cento"],
+            .en: ["eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen",
+                  "eighteen", "nineteen", "twenty", "thirty", "forty", "fifty", "sixty", "seventy",
+                  "eighty", "ninety", "hundred"],
+            .de: ["elf", "zwölf", "dreizehn", "vierzehn", "fünfzehn", "sechzehn", "siebzehn",
+                  "achtzehn", "neunzehn", "hundert"],
+            .es: ["once", "doce", "trece", "catorce", "quince", "dieciséis", "diecisiete", "dieciocho",
+                  "diecinueve", "veinte", "treinta", "cuarenta", "cincuenta", "sesenta", "setenta",
+                  "ochenta", "noventa", "cien", "ciento"],
+            .fr: ["onze", "douze", "treize", "quatorze", "quinze", "seize", "vingt", "vingts", "trente",
+                  "quarante", "cinquante", "soixante", "cent"],
+            .pt: ["onze", "doze", "treze", "catorze", "quinze", "dezesseis", "dezasseis", "dezessete",
+                  "dezassete", "dezoito", "dezenove", "dezanove", "vinte", "trinta", "quarenta",
+                  "cinquenta", "sessenta", "setenta", "oitenta", "noventa", "cem", "cento"],
+            .ru: ["одиннадцать", "двенадцать", "тринадцать", "четырнадцать", "пятнадцать",
+                  "шестнадцать", "семнадцать", "восемнадцать", "девятнадцать", "двадцать", "тридцать",
+                  "сорок", "пятьдесят", "шестьдесят", "семьдесят", "восемьдесят", "девяносто", "сто"],
+            .uk: ["одинадцять", "дванадцять", "тринадцять", "чотирнадцять", "п'ятнадцять",
+                  "шістнадцять", "сімнадцять", "вісімнадцять", "дев'ятнадцять", "двадцять", "тридцять",
+                  "сорок", "п'ятдесят", "шістдесят", "сімдесят", "вісімдесят", "дев'яносто", "сто"],
+        ]
+        for tens in ["venti", "trenta", "quaranta", "cinquanta", "sessanta", "settanta", "ottanta", "novanta"] {
+            words[.it, default: []] += ["", "due", "tre", "quattro", "cinque", "sei", "sette", "nove"].map { tens + $0 }
+                + ["uno", "otto"].map { tens.dropLast() + $0 }
+        }
+        for tens in ["zwanzig", "dreißig", "vierzig", "fünfzig", "sechzig", "siebzig", "achtzig", "neunzig"] {
+            words[.de, default: []] += [tens]
+                + ["ein", "zwei", "drei", "vier", "fünf", "sechs", "sieben", "acht", "neun"].map { $0 + "und" + tens }
+        }
+        words[.es, default: []] += ["uno", "dos", "trés", "cuatro", "cinco", "séis", "siete", "ocho", "nueve"]
+            .map { "veinti" + $0 }
+        return words.mapValues { Set($0.map(fold)) }
+    }()
+
+    /// Numbers that are also a verb or an article: "siamo in venti virgola sei pronto". After
+    /// eleven and up they count as decimals only where the amount ends.
+    fileprivate static let numberHomographs: Set<String> = ["sei", "un", "uno", "um", "one"]
+    fileprivate static let amountWords: Set<String> = ["euro", "euros", "per", "percento", "por", "pour"]
+
+    /// The ordinals that are also a length of time: "wait a second comma", "tra un secondo punto".
+    fileprivate static let seconds: [Lang: String] = [.it: "secondo", .en: "second", .es: "segundo", .pt: "segundo"]
+    fileprivate static let indefiniteArticles: Set<String> = ["a", "un", "um", "num"]
+
     fileprivate static let pause: Set<Character> = [",", ".", ";", ":", "?", "!", "…"]
     fileprivate static let fillers: Set<String> = ["ehm", "ehmm", "uhm", "umm", "äh", "ähm"]
 
@@ -173,8 +243,9 @@ enum SpokenFormatting {
             "il", "lo", "la", "i", "gli", "le", "un", "uno", "una", "del", "dello", "della", "dei",
             "degli", "delle", "al", "allo", "alla", "ai", "agli", "alle", "nel", "nello", "nella",
             "nei", "negli", "nelle", "sul", "sullo", "sulla", "sui", "sugli", "sulle", "col",
+            "dal", "dallo", "dalla", "dagli", "dalle",
             "questo", "questa", "questi", "queste", "quel", "quello", "quella", "quei", "quegli",
-            "quelle", "ogni", "che", "quale", "quali", "qualche", "certo", "nessun", "nessuno",
+            "quelle", "ogni", "che", "quale", "quali", "qualche", "nessun", "nessuno",
             "buon", "mio", "tuo", "suo", "nostro", "vostro", "loro", "stesso",
         ],
         .en: [
@@ -197,7 +268,7 @@ enum SpokenFormatting {
             "quel", "quelle", "aucun", "aucune", "premier", "dernier",
         ],
         .pt: [
-            "o", "a", "os", "as", "um", "uma", "uns", "umas", "do", "da", "dos", "das", "no",
+            "o", "a", "à", "os", "as", "um", "uma", "uns", "umas", "do", "da", "dos", "das", "no",
             "na", "nos", "nas", "ao", "aos", "este", "esta", "esse", "essa", "aquele", "aquela",
             "cada", "meu", "minha", "seu", "sua", "nosso", "nossa", "que", "qual", "nenhum",
         ],
@@ -209,30 +280,64 @@ enum SpokenFormatting {
     private static func cmd(
         _ phrase: String, _ lang: Lang, _ actions: [Action], ambiguous: Bool = false,
         autoSafe: Bool = false, notBetweenNumbers: Bool = false,
-        blockedAfter: Set<String> = [], blockedBefore: Set<String> = [], articles: Bool = true
+        blockedAfter: Set<String> = [], allowedAfter: Set<String> = [],
+        modifiers: Set<String> = [], leads: Set<String>? = nil, extraLeads: Set<String> = [],
+        loneWords: Set<String> = [], complements: Set<String> = [], replies: Set<String> = [],
+        blockedBefore: Set<String> = [], namesALine: Bool = false, articles: Bool = true
     ) -> Command {
-        Command(
+        let determiners = determiners[lang] ?? []
+        return Command(
             words: phrase.split(separator: " ").map { fold(String($0)) },
             actions: actions, ambiguous: ambiguous, autoSafe: autoSafe,
             notBetweenNumbers: notBetweenNumbers, lang: lang,
-            blockedAfter: Set(blockedAfter.map(fold)).union(articles ? determiners[lang] ?? [] : []),
-            blockedBefore: Set(blockedBefore.map(fold))
+            // One-letter words keep their accent: "è" and "e", "à" and "a" are different words.
+            blockedAfter: Set(blockedAfter.map { $0.count == 1 ? $0 : fold($0) })
+                .union(articles ? determiners : []),
+            allowedAfter: Set(allowedAfter.map(fold)),
+            modifiers: Set(modifiers.map(fold)),
+            // Read only next to `modifiers`: most commands have none, and folding every article for
+            // each of them would be paid inside the first dictation.
+            leads: modifiers.isEmpty ? [] : Set((leads ?? determiners.union(extraLeads)).map(fold)),
+            loneWords: Set(loneWords.map(fold)),
+            complements: Set(complements.map(fold)),
+            replies: Set(replies.map(fold)),
+            blockedBefore: Set(blockedBefore.map(fold)),
+            namesALine: namesALine
         )
     }
 
     private static let italian: [Command] = {
         let di: Set<String> = ["di", "del", "dell", "dello", "della", "dei", "degli", "delle"]
+        // "Chi è a capo?", "il testo va a capo da solo", "vai sempre a capo". "Come va" and
+        // "se ti va" end a sentence of their own, so the command after them stays one.
+        let capo: Set<String> = ["è", "va"]
+        let comeVa: Set<String> = ["come va", "ti va", "vi va", "gli va", "le va", "ci va"]
+        let vai: Set<String> = ["vai", "va", "vado", "vada", "vanno", "andare", "andate", "andiamo", "è"]
+        // Feminine: "la nostra nuova linea", but "a casa mia nuova riga" is the command.
+        let femminili: Set<String> = [
+            "mia", "tua", "sua", "nostra", "vostra", "stessa", "prima", "seconda", "terza", "ultima",
+            "altra", "intera", "bella",
+        ]
+        let avere: Set<String> = ["ho", "hai", "ha", "abbiamo", "avete", "hanno"]
+        let elisi: Set<String> = ["l", "un", "all", "dall", "dell", "nell", "sull", "quell"]
         return [
             // "a capo" opens with a preposition, so an article before it ("uno a capo") says nothing.
-            cmd("a capo", .it, [.newline(1)], blockedBefore: di, articles: false),
+            cmd("a capo", .it, [.newline(1)], blockedAfter: capo, allowedAfter: comeVa,
+                modifiers: ["sempre"], leads: vai, blockedBefore: di, articles: false),
             // The model also writes it as one word ("acapo", "accapo", "Accapo").
-            cmd("acapo", .it, [.newline(1)], autoSafe: true, blockedBefore: di, articles: false),
-            cmd("accapo", .it, [.newline(1)], autoSafe: true, blockedBefore: di, articles: false),
+            cmd("acapo", .it, [.newline(1)], autoSafe: true, blockedAfter: capo, allowedAfter: comeVa,
+                modifiers: ["sempre"], leads: vai, blockedBefore: di, articles: false),
+            cmd("accapo", .it, [.newline(1)], autoSafe: true, blockedAfter: capo, allowedAfter: comeVa,
+                modifiers: ["sempre"], leads: vai, blockedBefore: di, articles: false),
             cmd("vai a capo", .it, [.newline(1)], articles: false),
             cmd("vai acapo", .it, [.newline(1)], articles: false),
             cmd("vai accapo", .it, [.newline(1)], articles: false),
-            cmd("nuova riga", .it, [.newline(1)]),
-            cmd("nuova linea", .it, [.newline(1)]),
+            cmd("nuova riga", .it, [.newline(1)], modifiers: femminili, extraLeads: elisi,
+                loneWords: femminili, complements: di),
+            // A product line needs no "di": "la nostra nuova linea esce domani".
+            cmd("nuova linea", .it, [.newline(1)], modifiers: [
+                "mia", "tua", "sua", "nostra", "vostra", "intera", "bella",
+            ], extraLeads: elisi, blockedBefore: di),
             cmd("punto a capo", .it, [.mark(".", terminal: true), .newline(1)]),
             cmd("punto acapo", .it, [.mark(".", terminal: true), .newline(1)]),
             cmd("punto accapo", .it, [.mark(".", terminal: true), .newline(1)]),
@@ -244,10 +349,25 @@ enum SpokenFormatting {
             cmd("virgola", .it, [.mark(",", terminal: false)], notBetweenNumbers: true),
             cmd("punto e virgola", .it, [.mark(";", terminal: false)]),
             // "ho due punti da discutere" is everyday prose: treat the phrase like a lone noun.
-            cmd("due punti", .it, [.mark(":", terminal: false)], ambiguous: true),
+            cmd("due punti", .it, [.mark(":", terminal: false)], ambiguous: true, blockedAfter: avere.union([
+                "a", "con", "da", "di", "fra", "in", "per", "su", "tra", "altri", "primi", "ultimi",
+                "prossimi", "solo", "soli", "mancano", "restano", "vale",
+            ]), loneWords: avere),
             cmd("punto interrogativo", .it, [.mark("?", terminal: true)]),
             cmd("punto esclamativo", .it, [.mark("!", terminal: true)]),
-            cmd("punto", .it, [.mark(".", terminal: true)], ambiguous: true),
+            // "Messo a punto", "alle 8 in punto", "e punto", "punto per punto".
+            cmd("punto", .it, [.mark(".", terminal: true)], ambiguous: true, blockedAfter: [
+                "a", "in", "e", "per", "bel", "gran", "qualsiasi", "qualunque",
+            ], modifiers: [
+                "altro", "primo", "secondo", "terzo", "quarto", "quinto", "prossimo", "ultimo",
+                "ottimo", "nuovo", "solo", "unico", "mezzo", "miglior", "singolo", "vero", "grande",
+                "medesimo", "ennesimo", "importante", "preciso", "certo",
+            ], leads: elisi.union([
+                // Without "uno", "quello" and the like, which no Italian puts before "punto":
+                // "comprane uno nuovo punto" is the command.
+                "il", "del", "al", "nel", "sul", "dal", "col", "questo", "quel", "ogni", "che", "quale",
+                "qualche", "nessun", "buon", "mio", "tuo", "suo", "nostro", "vostro", "loro", "stesso",
+            ]), replies: ["vero", "certo", "ottimo", "grande", "importante", "preciso"]),
             cmd("apri parentesi", .it, [.open("(")]),
             cmd("aperta parentesi", .it, [.open("(")]),
             cmd("chiudi parentesi", .it, [.close(")")]),
@@ -259,14 +379,30 @@ enum SpokenFormatting {
         ]
     }()
 
+    /// "Second comma we test it", "Extra comma we have a demo".
+    private static let englishOpeners: Set<String> = ["extra", "second", "single"]
+
     private static let english: [Command] = [
-        cmd("new line", .en, [.newline(1)], blockedBefore: ["of"]),
-        cmd("newline", .en, [.newline(1)], autoSafe: true, blockedBefore: ["of"]),
+        cmd("new line", .en, [.newline(1)], blockedAfter: ["another", "brand"], blockedBefore: ["of"]),
+        cmd("newline", .en, [.newline(1)], autoSafe: true, blockedAfter: ["another", "trailing"],
+            modifiers: ["extra", "final", "leading", "missing", "single"], blockedBefore: ["of"]),
         cmd("next line", .en, [.newline(1)], blockedBefore: ["of"]),
-        cmd("new paragraph", .en, [.newline(2)]),
-        cmd("comma", .en, [.mark(",", terminal: false)], notBetweenNumbers: true),
-        cmd("semicolon", .en, [.mark(";", terminal: false)]),
-        cmd("colon", .en, [.mark(":", terminal: false)], ambiguous: true),
+        cmd("new paragraph", .en, [.newline(2)], blockedAfter: ["another", "brand"]),
+        // "A missing comma" is prose, "tell me what's missing comma" is the command.
+        cmd("comma", .en, [.mark(",", terminal: false)], notBetweenNumbers: true,
+            blockedAfter: ["another", "trailing"], modifiers: [
+                "extra", "leading", "missing", "oxford", "second", "serial", "single", "stray",
+            ], replies: englishOpeners, blockedBefore: ["delimited", "separated", "splice", "splices"]),
+        cmd("semicolon", .en, [.mark(";", terminal: false)], blockedAfter: ["another", "trailing"],
+            modifiers: ["extra", "leading", "missing", "second", "single", "stray"], replies: englishOpeners,
+            blockedBefore: ["delimited", "separated"]),
+        cmd("semi colon", .en, [.mark(";", terminal: false)], blockedAfter: ["another", "trailing"],
+            modifiers: ["extra", "leading", "missing", "second", "single", "stray"], replies: englishOpeners),
+        cmd("colon", .en, [.mark(":", terminal: false)], ambiguous: true, blockedAfter: ["another", "trailing"],
+            modifiers: [
+                "extra", "leading", "missing", "second", "single", "stray", "ascending", "descending",
+                "sigmoid", "transverse",
+            ], replies: englishOpeners),
         cmd("question mark", .en, [.mark("?", terminal: true)]),
         cmd("exclamation mark", .en, [.mark("!", terminal: true)]),
         cmd("exclamation point", .en, [.mark("!", terminal: true)]),
@@ -275,8 +411,14 @@ enum SpokenFormatting {
         cmd("period", .en, [.mark(".", terminal: true)], ambiguous: true, blockedAfter: [
             "long", "short", "trial", "grace", "time", "waiting", "transition", "cooling",
             "notice", "reporting", "billing", "study", "rest", "initial", "final", "given",
-            "certain", "extended", "limited", "holiday", "historical", "early", "late",
-        ]),
+            "certain", "extended", "limited", "holiday", "historical", "early", "late", "another",
+        ], modifiers: [
+            "first", "second", "third", "last", "next", "previous", "current", "entire", "brief",
+            "difficult", "busy", "quiet", "specific", "particular", "single", "classical", "colonial",
+            "edwardian", "medieval", "modern", "postwar", "renaissance", "romantic", "victorian",
+            "accounting", "fiscal", "incubation", "probation", "probationary", "recovery", "retention",
+            "school", "warranty",
+        ], replies: ["first", "second", "third", "last", "next", "busy", "quiet", "difficult"]),
         cmd("open parenthesis", .en, [.open("(")]),
         cmd("close parenthesis", .en, [.close(")")]),
         cmd("open quote", .en, [.open("\"")]),
@@ -286,16 +428,45 @@ enum SpokenFormatting {
         cmd("end quote", .en, [.close("\"")]),
     ]
 
+    /// Bare "sein" and "ihr" are missing on purpose, here and under "punkt": they end ordinary
+    /// sentences ("das muss so sein").
+    private static let germanFeminine: Set<String> = [
+        "meine", "meiner", "deine", "deiner", "seine", "seiner", "ihre", "ihrer", "unsere", "unserer",
+        "eure", "eurer", "jede",
+    ]
+
     private static let german: [Command] = [
-        cmd("neue zeile", .de, [.newline(1)]),
-        cmd("nächste zeile", .de, [.newline(1)]),
-        cmd("neuer absatz", .de, [.newline(2)]),
+        cmd("neue zeile", .de, [.newline(1)], blockedAfter: germanFeminine, modifiers: ["erste", "ganz", "völlig"]),
+        cmd("nächste zeile", .de, [.newline(1)], blockedAfter: germanFeminine),
+        cmd("neuer absatz", .de, [.newline(2)], blockedAfter: ["mein", "dein", "unser", "euer"], modifiers: ["ganz"]),
         cmd("komma", .de, [.mark(",", terminal: false)], notBetweenNumbers: true),
         cmd("semikolon", .de, [.mark(";", terminal: false)]),
         cmd("doppelpunkt", .de, [.mark(":", terminal: false)]),
         cmd("fragezeichen", .de, [.mark("?", terminal: true)]),
         cmd("ausrufezeichen", .de, [.mark("!", terminal: true)]),
-        cmd("punkt", .de, [.mark(".", terminal: true)], ambiguous: true),
+        // Masculine articles only: "der letzte Punkt" is the noun, "das ist die letzte Punkt" ends
+        // a sentence.
+        cmd("punkt", .de, [.mark(".", terminal: true)], ambiguous: true, blockedAfter: [
+            "mein", "meinen", "meinem", "dein", "deinen", "deinem", "seinen", "seinem", "ihren",
+            "ihrem", "unser", "unseren", "unserem", "euer", "euren", "eurem",
+        ], modifiers: [
+            "guter", "guten", "nächster", "nächste", "nächsten", "letzter", "letzte", "letzten",
+            "erster", "erste", "ersten", "zweiter", "zweite", "zweiten", "dritter", "dritte", "dritten",
+            "anderer", "andere", "anderen", "weiterer", "weiteren", "neuer", "neue", "neuen",
+            "großer", "großen", "wichtiger", "wichtige", "wichtigen", "wichtigster", "wichtigste",
+            "wichtigsten", "einziger", "einzige", "einzigen", "wunder", "wunde", "wunden",
+            "springende", "springenden", "entscheidende", "entscheidenden",
+        ], leads: [
+            "der", "den", "dem", "des", "ein", "einen", "einem", "eines", "kein", "keinen", "keinem",
+            "dieser", "diesen", "diesem", "jeder", "jeden", "jedem", "welcher", "welchen", "zum", "am",
+            "im", "vom", "beim", "mein", "meinen", "meinem", "dein", "deinen", "deinem", "unser",
+            "unseren", "unserem",
+        ], loneWords: [
+            // "Das Meeting ist am ersten Punkt neue Zeile".
+            "nächste", "nächsten", "letzte", "letzten", "erste", "ersten", "zweite", "zweiten",
+            "dritte", "dritten", "andere", "anderen", "neue", "neuen", "wichtigste", "wichtigsten",
+            "einzige", "einzigen",
+        ]),
         cmd("klammer auf", .de, [.open("(")]),
         cmd("klammer zu", .de, [.close(")")]),
         cmd("anführungszeichen", .de, [.toggleQuote]),
@@ -306,18 +477,32 @@ enum SpokenFormatting {
     ]
 
     private static let spanish: [Command] = [
-        cmd("nueva linea", .es, [.newline(1)]),
+        cmd("nueva linea", .es, [.newline(1)], blockedAfter: ["otra", "vuestra"], modifiers: ["misma", "primera"],
+            loneWords: ["otra", "misma", "primera"], complements: ["de", "del"]),
         cmd("salto de linea", .es, [.newline(1)]),
         cmd("nuevo parrafo", .es, [.newline(2)]),
         cmd("punto y aparte", .es, [.mark(".", terminal: true), .newline(1)]),
         cmd("punto y seguido", .es, [.mark(".", terminal: true)]),
         cmd("punto y coma", .es, [.mark(";", terminal: false)]),
         cmd("coma", .es, [.mark(",", terminal: false)], ambiguous: true),
-        cmd("dos puntos", .es, [.mark(":", terminal: false)], ambiguous: true),
+        cmd("dos puntos", .es, [.mark(":", terminal: false)], ambiguous: true, blockedAfter: [
+            "a", "con", "de", "entre", "por", "otros", "primeros", "proximos", "ultimos", "solo",
+            "tengo", "tiene", "tenemos", "hay", "faltan", "quedan",
+        ], loneWords: ["tengo", "tiene", "tenemos", "hay"]),
         cmd("signo de interrogacion", .es, [.mark("?", terminal: true)]),
         cmd("signo de exclamacion", .es, [.mark("!", terminal: true)]),
         cmd("punto final", .es, [.mark(".", terminal: true)]),
-        cmd("punto", .es, [.mark(".", terminal: true)], ambiguous: true),
+        // "Está a punto", "un buen punto"; "hasta cierto punto" but "es cierto punto".
+        cmd("punto", .es, [.mark(".", terminal: true)], ambiguous: true, blockedAfter: [
+            "a", "de", "buen", "gran", "otro", "primer", "tercer",
+        ], modifiers: [
+            "cierto", "cuarto", "mejor", "mismo", "nuevo", "proximo", "quinto", "segundo", "siguiente",
+            "ultimo", "unico",
+        ], leads: [
+            // Masculine only, here and below: "está" and "esta" fold to the same word.
+            "el", "un", "del", "al", "este", "ese", "aquel", "cada", "mi", "tu", "su", "nuestro",
+            "vuestro", "ningun", "en", "hasta",
+        ], replies: ["cierto", "mejor"]),
         cmd("abrir parentesis", .es, [.open("(")]),
         cmd("abre parentesis", .es, [.open("(")]),
         cmd("cerrar parentesis", .es, [.close(")")]),
@@ -329,18 +514,31 @@ enum SpokenFormatting {
     ]
 
     private static let french: [Command] = [
-        cmd("a la ligne", .fr, [.newline(1)], articles: false),
+        cmd("a la ligne", .fr, [.newline(1)], blockedAfter: ["pêche"], namesALine: true, articles: false),
         cmd("retour a la ligne", .fr, [.newline(1)]),
-        cmd("nouvelle ligne", .fr, [.newline(1)]),
+        cmd("nouvelle ligne", .fr, [.newline(1)], blockedAfter: ["toute"],
+            modifiers: ["autre", "belle", "première"], loneWords: ["autre", "belle", "première"],
+            complements: ["de", "des", "du", "d"]),
         cmd("nouveau paragraphe", .fr, [.newline(2)]),
         cmd("point a la ligne", .fr, [.mark(".", terminal: true), .newline(1)]),
         cmd("virgule", .fr, [.mark(",", terminal: false)], notBetweenNumbers: true),
         cmd("point virgule", .fr, [.mark(";", terminal: false)]),
-        cmd("deux points", .fr, [.mark(":", terminal: false)], ambiguous: true),
+        cmd("deux points", .fr, [.mark(":", terminal: false)], ambiguous: true, blockedAfter: [
+            "à", "a", "avec", "de", "en", "entre", "par", "pour", "sur", "autres", "derniers",
+            "premiers", "prochains", "j'ai", "avons", "ont", "reste", "manque",
+        ], loneWords: ["j'ai", "avons", "ont", "reste", "manque"]),
         cmd("point d'interrogation", .fr, [.mark("?", terminal: true)]),
         cmd("point d'exclamation", .fr, [.mark("!", terminal: true)]),
         cmd("point final", .fr, [.mark(".", terminal: true)]),
-        cmd("point", .fr, [.mark(".", terminal: true)], ambiguous: true),
+        // "Un bon point" is the noun, "c'est bon point" the command; "cuit à point" but "il en a point".
+        cmd("point", .fr, [.mark(".", terminal: true)], ambiguous: true, blockedAfter: ["à"], modifiers: [
+            "autre", "beau", "bon", "certain", "deuxième", "excellent", "grand", "gros", "mauvais",
+            "meilleur", "même", "nouveau", "petit", "prochain", "quatrième", "second", "seul",
+            "troisième", "unique", "vrai",
+        ], leads: [
+            "le", "l", "un", "du", "au", "ce", "mon", "ton", "son", "notre", "votre", "leur", "chaque",
+            "aucun", "quel",
+        ], replies: ["certain", "excellent", "vrai"]),
         cmd("ouvrir la parenthese", .fr, [.open("(")]),
         cmd("ouvrez la parenthese", .fr, [.open("(")]),
         cmd("ouvrir parenthese", .fr, [.open("(")]),
@@ -354,16 +552,28 @@ enum SpokenFormatting {
     ]
 
     private static let portuguese: [Command] = [
-        cmd("nova linha", .pt, [.newline(1)]),
-        cmd("proxima linha", .pt, [.newline(1)]),
+        cmd("nova linha", .pt, [.newline(1)], blockedAfter: ["numa", "outra", "pela"], modifiers: ["mesma", "primeira"],
+            loneWords: ["outra", "mesma", "primeira"], complements: ["de", "do", "da", "dos", "das"]),
+        cmd("proxima linha", .pt, [.newline(1)], blockedAfter: ["pela"]),
         cmd("novo paragrafo", .pt, [.newline(2)]),
         cmd("ponto e virgula", .pt, [.mark(";", terminal: false)]),
         cmd("virgula", .pt, [.mark(",", terminal: false)], notBetweenNumbers: true),
-        cmd("dois pontos", .pt, [.mark(":", terminal: false)], ambiguous: true),
+        cmd("dois pontos", .pt, [.mark(":", terminal: false)], ambiguous: true, blockedAfter: [
+            "com", "de", "em", "entre", "por", "outros", "primeiros", "proximos", "ultimos", "so",
+            "tenho", "tem", "temos", "ha", "faltam", "restam",
+        ], loneWords: ["tenho", "tem", "temos", "ha"]),
         cmd("ponto de interrogacao", .pt, [.mark("?", terminal: true)]),
         cmd("ponto de exclamacao", .pt, [.mark("!", terminal: true)]),
         cmd("ponto final", .pt, [.mark(".", terminal: true)]),
-        cmd("ponto", .pt, [.mark(".", terminal: true)], ambiguous: true),
+        // "Às oito em ponto", "um bom ponto"; "está bom ponto" and "está certo ponto" are
+        // commands. No "de" among the leads: "de novo" is "again".
+        cmd("ponto", .pt, [.mark(".", terminal: true)], ambiguous: true, blockedAfter: ["em"], modifiers: [
+            "bom", "certo", "excelente", "grande", "melhor", "mesmo", "novo", "outro", "otimo",
+            "primeiro", "proximo", "quarto", "segundo", "terceiro", "ultimo", "unico",
+        ], leads: [
+            "o", "um", "do", "no", "ao", "este", "esse", "aquele", "cada", "meu", "seu", "nosso",
+            "nenhum", "ate", "em", "num", "para", "pelo",
+        ], replies: ["certo", "excelente", "grande", "melhor", "otimo"]),
         cmd("abre parenteses", .pt, [.open("(")]),
         cmd("abrir parenteses", .pt, [.open("(")]),
         cmd("fecha parenteses", .pt, [.close(")")]),
@@ -375,15 +585,21 @@ enum SpokenFormatting {
     ]
 
     private static let russian: [Command] = [
-        cmd("новая строка", .ru, [.newline(1)]),
+        // A possessive also closes a sentence ("победа наша"): it belongs to the noun only after "это"
+        // and the like, or when it opens the sentence.
+        cmd("новая строка", .ru, [.newline(1)], modifiers: ["моя", "твоя", "наша", "ваша"],
+            extraLeads: ["это", "вот", "где", "еще"]),
         cmd("с новой строки", .ru, [.newline(1)]),
-        cmd("новый абзац", .ru, [.newline(2)]),
+        cmd("новый абзац", .ru, [.newline(2)], blockedAfter: ["мой", "твой", "наш", "ваш", "этот"]),
         cmd("запятая", .ru, [.mark(",", terminal: false)], notBetweenNumbers: true),
         cmd("точка с запятой", .ru, [.mark(";", terminal: false)]),
         cmd("двоеточие", .ru, [.mark(":", terminal: false)], ambiguous: true),
         cmd("вопросительный знак", .ru, [.mark("?", terminal: true)]),
         cmd("восклицательный знак", .ru, [.mark("!", terminal: true)]),
-        cmd("точка", .ru, [.mark(".", terminal: true)], ambiguous: true),
+        cmd("точка", .ru, [.mark(".", terminal: true)], ambiguous: true, blockedAfter: ["отправная"], modifiers: [
+            "важная", "вторая", "главная", "другая", "конечная", "новая", "первая", "последняя",
+            "следующая", "слабая", "моя", "твоя", "наша", "ваша",
+        ], extraLeads: ["это", "вот", "где", "еще", "моя", "твоя", "наша", "ваша"]),
         cmd("открыть скобку", .ru, [.open("(")]),
         cmd("закрыть скобку", .ru, [.close(")")]),
         cmd("открыть кавычки", .ru, [.open("\"")]),
@@ -391,15 +607,17 @@ enum SpokenFormatting {
     ]
 
     private static let ukrainian: [Command] = [
-        cmd("новий рядок", .uk, [.newline(1)]),
+        cmd("новий рядок", .uk, [.newline(1)], blockedAfter: ["мій", "твій", "наш", "ваш", "цей"]),
         cmd("з нового рядка", .uk, [.newline(1)]),
-        cmd("новий абзац", .uk, [.newline(2)]),
+        cmd("новий абзац", .uk, [.newline(2)], blockedAfter: ["мій", "твій", "наш", "ваш", "цей"]),
         cmd("кома", .uk, [.mark(",", terminal: false)], notBetweenNumbers: true),
         cmd("крапка з комою", .uk, [.mark(";", terminal: false)]),
         cmd("двокрапка", .uk, [.mark(":", terminal: false)], ambiguous: true),
         cmd("знак питання", .uk, [.mark("?", terminal: true)]),
         cmd("знак оклику", .uk, [.mark("!", terminal: true)]),
-        cmd("крапка", .uk, [.mark(".", terminal: true)], ambiguous: true),
+        cmd("крапка", .uk, [.mark(".", terminal: true)], ambiguous: true, modifiers: [
+            "друга", "нова", "остання", "перша", "моя", "твоя", "наша", "ваша",
+        ], extraLeads: ["це", "ось", "де", "ще", "моя", "твоя", "наша", "ваша"]),
         cmd("відкрити дужку", .uk, [.open("(")]),
         cmd("закрити дужку", .uk, [.close(")")]),
         cmd("відкрити лапки", .uk, [.open("\"")]),
@@ -541,17 +759,16 @@ enum SpokenFormatting {
             for command in candidates {
                 if command.ambiguous && !allowAmbiguous { continue }
                 guard let end = matchWords(command.words, from: i) else { continue }
-                let blockedBefore = previousWord(before: i).map(command.blockedAfter.contains) ?? false
-                let blockedAfter = nextWord(after: end).map { next in
-                    command.blockedBefore.contains(next)
-                        || command.blockedBefore.contains(where: { next.hasPrefix($0 + "'") })
-                } ?? false
+                // "comma-separated", "Komma-getrennt": one word with a hyphen, never a command.
+                if command.words.count == 1, isHyphenated(i) { continue }
+                let blockedBefore = isIntroducedAsProse(command, at: i, end: end)
+                let blockedAfter = isFollowed(by: command.blockedBefore, after: end)
+                    || (command.namesALine && isLineNumber(command, start: i, end: end))
                 if blockedBefore || blockedAfter {
                     if command.words.count > 1 { return .prose(end: end) }
                     continue
                 }
-                if command.notBetweenNumbers, isNumber(previousWord(before: i)),
-                   isNumber(nextWord(after: end)) {
+                if command.notBetweenNumbers, isDecimal(command.lang, start: i, end: end) {
                     return .prose(end: end)
                 }
                 if command.ambiguous && !isStandalone(start: i, end: end) { continue }
@@ -576,23 +793,137 @@ enum SpokenFormatting {
             return k
         }
 
-        func isNumber(_ word: String?) -> Bool {
-            guard let word, !word.isEmpty else { return false }
-            return word.allSatisfy(\.isNumber) || SpokenFormatting.numberWords.contains(word)
+        func isHyphenated(_ i: Int) -> Bool {
+            (i + 2 < tokens.count && tokens[i + 1].text == "-" && tokens[i + 2].kind == .word)
+                || (i >= 2 && tokens[i - 1].text == "-" && tokens[i - 2].kind == .word)
+        }
+
+        func isFollowed(by words: Set<String>, after end: Int) -> Bool {
+            guard !words.isEmpty, let next = nextWord(after: end) else { return false }
+            return words.contains(next) || words.contains { next.hasPrefix($0 + "'") }
+        }
+
+        func isIntroducedAsProse(_ command: Command, at i: Int, end: Int) -> Bool {
+            guard isNoun(command, at: i) else { return false }
+            guard !command.loneWords.isEmpty, let key = previousWord(before: i),
+                  command.loneWords.contains(key)
+                    || key.split(separator: "'").last.map({ command.loneWords.contains(String($0)) }) == true
+            else { return true }
+            return command.complements.isEmpty
+                ? !isFollowedByLineBreak(end) : isFollowed(by: command.complements, after: end)
+        }
+
+        func isFollowedByLineBreak(_ end: Int) -> Bool {
+            guard let next = nextWordIndex(after: end),
+                  case .command(let command, _) = match(at: next, allowAmbiguous: false) else { return false }
+            return command.actions.contains { if case .newline = $0 { true } else { false } }
+        }
+
+        /// Whether the words before the phrase make it a noun: an article or another word of
+        /// `blockedAfter` right before it, or a listed adjective with its own article.
+        func isNoun(_ command: Command, at i: Int) -> Bool {
+            guard var p = previousWordIndex(before: i) else { return false }
+            let key = tokens[p].key
+            // "Così è punto" is the command, "e punto" is not: see `cmd` for one-letter words.
+            if command.blockedAfter.contains(key.count == 1 ? tokens[p].text.lowercased() : key) {
+                guard !command.allowedAfter.isEmpty, let q = previousWordIndex(before: p) else { return true }
+                return !command.allowedAfter.contains(tokens[q].key + " " + key)
+            }
+            guard !command.modifiers.isEmpty else { return false }
+            // "l'ultimo": the elided article and its adjective are one token.
+            if let apostrophe = key.lastIndex(of: "'") {
+                return command.modifiers.contains(String(key[key.index(after: apostrophe)...]))
+                    && command.leads.contains(String(key[..<apostrophe]))
+            }
+            guard command.modifiers.contains(key) else { return false }
+            // "Wait a second", "at the last second": the time, not the ordinal.
+            if key == SpokenFormatting.seconds[command.lang], let before = previousWord(before: p),
+               SpokenFormatting.indefiniteArticles.contains(before) || command.modifiers.contains(before) {
+                return false
+            }
+            while let q = previousWordIndex(before: p) {
+                if command.leads.contains(tokens[q].key) { return true }
+                guard command.modifiers.contains(tokens[q].key) else { return false }
+                p = q
+            }
+            return !command.replies.contains(key)
+        }
+
+        /// "à la ligne 42" points at a line; "à la ligne 3 pommes" starts one.
+        func isLineNumber(_ command: Command, start: Int, end: Int) -> Bool {
+            guard let number = nextWordIndex(after: end), isNumber(tokens[number].key, .fr),
+                  tokens[number].key != "un", !isListItem(command, number: number) else { return false }
+            // "L'erreur à la ligne 42 quand je lance": an error is always at a line.
+            if let before = previousWord(before: start),
+               ["bug", "bugs", "erreur", "erreurs"].contains(where: before.hasSuffix) { return true }
+            guard let next = nextWord(after: number) else { return true }
+            return [
+                "a", "avec", "dans", "de", "des", "du", "elle", "est", "et", "il", "mais", "ou", "pour",
+                "puis", "que", "qui", "sur",
+            ].contains(next)
+        }
+
+        /// "À la ligne 1 du pain à la ligne 2 des pommes": lines that count up from the first are the
+        /// items of a list. The "1" is not asked for, since it may have no command before it.
+        func isListItem(_ command: Command, number: Int) -> Bool {
+            guard let item = itemNumber(number) else { return false }
+            let numbers = Set(tokens.indices.compactMap { k in
+                tokens[k].key != command.words[0] ? nil
+                    : matchWords(command.words, from: k).flatMap(nextWordIndex(after:)).flatMap(itemNumber)
+            })
+            return numbers.count > 1 && (2...max(2, item)).allSatisfy(numbers.contains)
+        }
+
+        func itemNumber(_ i: Int) -> Int? {
+            Int(tokens[i].key) ?? ["deux", "trois", "quatre", "cinq", "six", "sept", "huit", "neuf", "dix"]
+                .firstIndex(of: tokens[i].key).map { $0 + 2 }
+        }
+
+        func isDecimal(_ lang: Lang, start: Int, end: Int) -> Bool {
+            guard let left = previousWordIndex(before: start), let right = nextWordIndex(after: end),
+                  isNumber(tokens[left].key, lang), isNumber(tokens[right].key, lang) else { return false }
+            let before = tokens[left].key
+            if before.allSatisfy(\.isNumber) || SpokenFormatting.digitWords.contains(before) { return true }
+            // "il venti per cento virgola due in più": that hundred closes a percentage.
+            if before.hasPrefix("cent"), let word = previousWord(before: left), ["per", "por", "pour"].contains(word) {
+                return false
+            }
+            guard SpokenFormatting.numberHomographs.contains(tokens[right].key) else { return true }
+            return nextWord(after: right).map(SpokenFormatting.amountWords.contains) ?? true
+        }
+
+        func isNumber(_ word: String, _ lang: Lang) -> Bool {
+            let large = SpokenFormatting.largeNumberWords[lang] ?? []
+            if word.allSatisfy(\.isNumber) || SpokenFormatting.digitWords.contains(word)
+                || large.contains(word) { return true }
+            // "duecentocinquanta", "zweihundertfünfzig".
+            guard lang == .it || lang == .de,
+                  let hundred = word.range(of: lang == .it ? "cento" : "hundert") else { return false }
+            return [word[..<hundred.lowerBound], word[hundred.upperBound...]].allSatisfy {
+                $0.isEmpty || SpokenFormatting.digitWords.contains(String($0)) || large.contains(String($0))
+            }
         }
 
         func previousWord(before i: Int) -> String? {
+            previousWordIndex(before: i).map { tokens[$0].key }
+        }
+
+        func previousWordIndex(before i: Int) -> Int? {
             var p = i - 1
             if p >= 0, tokens[p].kind == .space, !tokens[p].hasNewline { p -= 1 }
             guard p >= 0, p > lastCommandEnd, tokens[p].kind == .word else { return nil }
-            return tokens[p].key
+            return p
         }
 
         func nextWord(after end: Int) -> String? {
+            nextWordIndex(after: end).map { tokens[$0].key }
+        }
+
+        func nextWordIndex(after end: Int) -> Int? {
             var q = end + 1
             if q < tokens.count, tokens[q].kind == .space, !tokens[q].hasNewline { q += 1 }
             guard q < tokens.count, tokens[q].kind == .word else { return nil }
-            return tokens[q].key
+            return q
         }
 
         func isPauseBoundary(_ token: Token) -> Bool {
@@ -690,12 +1021,7 @@ enum SpokenFormatting {
 
         mutating func emitWord(_ text: String) {
             if let separator = pending { out.append(contentsOf: separator); pending = nil }
-            if capitalizeNext, let first = text.first, first.isLowercase {
-                out.append(contentsOf: first.uppercased())
-                out.append(contentsOf: text.dropFirst())
-            } else {
-                out.append(contentsOf: text)
-            }
+            out.append(contentsOf: capitalizeNext ? SentenceCase.capitalizingFirst(text) : text)
             capitalizeNext = false
         }
 
@@ -724,6 +1050,9 @@ enum SpokenFormatting {
                 j = skipHorizontal(j + 1)
             } else if j < tokens.count, tokens[j].kind == .word {
                 // "Allora ehm andiamo": the space before the filler already separates the words.
+            } else if j < tokens.count, tokens[j].kind == .punct, !closesPhrase(j) {
+                // "costa ehm €5", "ha detto ehm «ciao»": a symbol that opens what comes next needs
+                // that space as much as a word does.
             } else {
                 // Sentence end, newline or end of text: "andiamo, ehm." → "andiamo."
                 strip([","])
@@ -735,6 +1064,15 @@ enum SpokenFormatting {
                 }
             }
             return j
+        }
+
+        /// Punctuation that belongs to what was said before it: a pause, a closing bracket or
+        /// quote. A straight quote closes when no word is attached to it.
+        func closesPhrase(_ i: Int) -> Bool {
+            let mark = Character(tokens[i].text)
+            if SpokenFormatting.pause.contains(mark) || ")]}»”".contains(mark) { return true }
+            guard mark == "\"" else { return false }
+            return i + 1 >= tokens.count || tokens[i + 1].kind == .space || isPauseBoundary(tokens[i + 1])
         }
 
         func skipHorizontal(_ start: Int) -> Int {

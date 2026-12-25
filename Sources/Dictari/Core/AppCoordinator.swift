@@ -40,9 +40,11 @@ final class AppCoordinator {
     /// Bearer token AI-agent clients must send. Nil until access is first enabled: the token file
     /// is only created once the user actually opts in.
     private(set) var localMCPToken: String?
-    /// True while the loopback MCP listener is meant to be up. Settings shows it so an agent that
-    /// cannot connect has an explanation.
+    /// True while the loopback MCP listener really is up, as reported by the listener itself.
     private(set) var localMCPListening = false
+    /// The listener is wanted but its port could not be opened, usually because another program
+    /// has it. Settings shows it so an agent that cannot connect has an explanation.
+    private(set) var localMCPPortUnavailable = false
 
     // MARK: Stores
     let mediaLibrary = MediaLibrary()
@@ -62,6 +64,29 @@ final class AppCoordinator {
     }
 
     #if DEBUG
+    /// Snapshot harness: puts one outcome in front of `PillView` without its lifecycle, so no
+    /// shortcut is registered, no timer runs and the pill's own window is never created.
+    func presentPillSnapshot(_ snapshot: DictationState, style: PillStyle, offer: PillOffer?, noSound: Bool,
+                             transcript: String) {
+        settings.data.pillStyle = style
+        pillVisible = true
+        modelState = .ready
+        lastTranscript = transcript
+        levels.reset()
+        for index in 0..<LevelBuffer.capacity { levels.append(0.35 + 0.35 * sin(Float(index) * 0.9)) }
+        let request = DeliveryRequest(RecordingTranscriptionContext(
+            engine: transcriber, preferences: settings.data.dictationPreferences(for: nil), modelID: "",
+            modelWasReadyAtStart: true, autoPasteIntoFocus: true, transcriptionMode: .batch))
+        discardedRecording = offer == .undoDiscard
+            ? DiscardedRecording(samples: [], duration: 0, speechLevel: 0, request: request) : nil
+        failedDictation = offer == .retryTranscription
+            ? (DictationRecovery(id: UUID(), createdAt: Date(), durationSeconds: 0, language: "auto", modelID: "",
+                                 appName: nil, appBundleID: nil, state: .transcriptionFailed,
+                                 failureDescription: "", transcript: nil), request) : nil
+        inputIsSilent = noSound
+        state = snapshot
+    }
+
     /// Explicit UI harness: no capture, input injection, clipboard write or generation.
     func previewWritingPill() {
         if ProcessInfo.processInfo.environment["DICTARI_WRITING_UI_PREVIEW"] == "listening" {
@@ -200,6 +225,11 @@ final class AppCoordinator {
     private var transcriber: any TranscriptionEngine
     @ObservationIgnored private lazy var pill = PillController(coordinator: self)
     @ObservationIgnored private lazy var menuBar = MenuBarController(coordinator: self)
+    @ObservationIgnored private lazy var historyRetentionTimer = HistoryRetentionTimer { [weak self] in
+        self?.applyHistoryRetention()
+    }
+    /// Kept for the app's lifetime, like the coordinator.
+    @ObservationIgnored private var permissionObserver: (any NSObjectProtocol)?
 
     /// Set by the AppDelegate to present the settings window.
     var presentSettings: (() -> Void)?
@@ -226,7 +256,31 @@ final class AppCoordinator {
         state == .success(.copiedToClipboard) || insertedTranscriptVisible
     }
 
-    private func transcriptCardHoldSeconds() -> Double {
+    /// Undo or Try again, when the outcome on the pill can still be turned around.
+    var pillOffer: PillOffer? {
+        PillOffer.resolve(
+            state: state,
+            hasDiscardedRecording: discardedRecording != nil,
+            hasRetryableFailure: failedDictation != nil,
+            engineIsFree: engineIsFreeForRetry
+        )
+    }
+
+    /// The microphone has delivered nothing since this recording started.
+    private var inputIsSilent = false
+
+    /// "No sound yet" stands where the waveform would be.
+    var showsNoSoundYet: Bool {
+        NoSoundYetPolicy.shows(state: state, conversationActive: conversationActive, inputIsSilent: inputIsSilent)
+    }
+
+    private var engineIsFreeForRetry: Bool {
+        currentEngineIsReady && !mediaLibrary.isBusy && retryingRecoveryID == nil
+    }
+
+    private func pointerHoldSeconds() -> Double {
+        if let pillOffer { return pillOffer.holdSeconds }
+        if case .error = state { return FeedbackTiming.errorHoldSeconds }
         if insertedTranscriptVisible, !transcriptExpanded { return InsertedTranscriptPolicy.holdSeconds }
         return TranscriptPillPolicy.holdSeconds(transcriptExpanded: transcriptExpanded)
     }
@@ -271,6 +325,8 @@ final class AppCoordinator {
         var applicationBundleID: String? = nil
         var writingRule: AppWritingRule? = nil
         var revisionAction: WritingAction? = nil
+        /// See `DeliveryRequest`.
+        var fieldHoldsLiveText = false
         var preferences: DictationPreferences
         var language: String { preferences.language }
         let modelID: String
@@ -280,7 +336,43 @@ final class AppCoordinator {
         let transcriptionMode: RecordingTranscriptionMode
     }
     private var recordingContext: RecordingTranscriptionContext?
+    /// What was asked for when a recording was made, so its second chance ends like the first one
+    /// would have. Without the engine on purpose: a recording kept for Undo must not keep a model
+    /// that is being replaced in memory.
+    private struct DeliveryRequest {
+        let preferences: DictationPreferences
+        let applicationBundleID: String?
+        let writingRule: AppWritingRule?
+        let revisionAction: WritingAction?
+        /// Live Typing could not take its words back at Escape. The whole transcript pasted after
+        /// them would repeat them, so it is copied instead.
+        var fieldHoldsLiveText: Bool
+
+        init(_ context: RecordingTranscriptionContext) {
+            preferences = context.preferences
+            applicationBundleID = context.applicationBundleID
+            writingRule = context.writingRule
+            revisionAction = context.revisionAction
+            fieldHoldsLiveText = context.fieldHoldsLiveText
+        }
+    }
+    /// A cancelled recording while Undo is on the pill. In memory only, and gone with the pill.
+    private struct DiscardedRecording {
+        let samples: [Float]
+        let duration: Double
+        let speechLevel: Float
+        let request: DeliveryRequest
+    }
+    private var discardedRecording: DiscardedRecording?
+    /// The failure on the pill, when its recording was saved and could still become text.
+    private var failedDictation: (recovery: DictationRecovery, request: DeliveryRequest)?
+    /// Whether `failedDictation` had its button at the last look. See `refreshRetryOffer`.
+    @ObservationIgnored private var retryWasOffered = false
+    /// True until the pointer has been seen away from an Undo or Try again pill.
+    @ObservationIgnored private var pointerPredatesOffer = false
     private var sessionStart = ContinuousClock.now
+    /// When silence last ended an ordinary recording by itself. See `ToggleHotkeyAction`.
+    @ObservationIgnored private var silenceStopAt: ContinuousClock.Instant?
     /// One Conversation mode session: capture stays open across pauses; each pause hands its
     /// segment to `chain`, which delivers segments strictly in speaking order.
     private struct ConversationSession {
@@ -295,7 +387,7 @@ final class AppCoordinator {
     }
     @ObservationIgnored private var conversation: ConversationSession?
     private var hideTask: Task<Void, Never>?
-    /// True while the pointer rests on the copied pill and has cancelled its auto-hide.
+    /// True while the pointer rests on a pill with controls and has cancelled its auto-hide.
     @ObservationIgnored private var copiedPillHoverPaused = false
     /// Invalidates a delayed terminal-state hide whenever a newer lifecycle state wins. Task
     /// cancellation is still used to avoid work; this generation check is the correctness guard.
@@ -320,7 +412,8 @@ final class AppCoordinator {
     private var quarantinedInferenceGeneration: UInt?
     /// Rebuilding an engine after quarantine is separate from a user-requested model preparation,
     /// but the two must never warm concurrently. Its completion is a model-lifecycle edge.
-    @ObservationIgnored private var quarantineRebuildTask: Task<Void, Never>?
+    /// Observed, unlike the other tasks: Try again waits for the last step of a rebuild.
+    private var quarantineRebuildTask: Task<Void, Never>?
     private var quarantineReplacementGate = QuarantineModelReplacementGate()
     private var finishedInferenceOperations: Set<UInt> = []
     /// Created as soon as a valid capture ends. It remains separate from inference so Escape can
@@ -371,13 +464,16 @@ final class AppCoordinator {
     private var modelPreparationLease = ModelPreparationLease()
     @ObservationIgnored private var modelPreparationID: UUID?
     @ObservationIgnored private var modelPreparationCancellationRequested = false
+    /// The running preparation loads files already on disk and will replace the engine: seconds,
+    /// so a recording that just ended waits for it instead of failing. A download is not waited for.
+    @ObservationIgnored private var modelPreparationIsQuickLoad = false
     /// Last model selected while recording, media inference, or another preparation owns the
     /// engine. The persisted active ID changes only after this candidate has warmed successfully.
     private var pendingModel: ModelDescriptor?
     private var modelActivationLifecycle = PreparedModelActivationLifecycle()
-    /// A fully warmed activation candidate can finish while a recording still owns the current
-    /// engine. Retain it in memory and commit it at the next idle boundary instead of making the
-    /// just-recorded audio fail the same-engine readiness check at stop.
+    /// A fully warmed activation candidate can finish while a recording still owns the current,
+    /// ready engine. Retain it in memory and commit it at the next idle boundary, so a dictation
+    /// ends on the engine it began with. A recording without a ready engine gets it at once.
     private struct PreparedModelActivation {
         let descriptor: ModelDescriptor
         let engine: any TranscriptionEngine
@@ -452,8 +548,13 @@ final class AppCoordinator {
         }
         // Pay the audio graph's setup cost now, while nobody is waiting for it.
         audio.prearm()
+        historyRetentionTimer.start(retentionMinutes: settings.data.effectiveRetention.minutes)
+        watchPermissions()
         await warmModel()
         recordOperationalDiagnostic(.servicesStarted)
+        // Last: the spell checker loads its dictionaries on first use.
+        let lexicon = SpellingLexicon()
+        vocabulary.protectOrdinaryWords { lexicon.isKnownWord($0) }
     }
 
     /// Register the global shortcuts. They need no permission; this fails only when another
@@ -473,12 +574,27 @@ final class AppCoordinator {
         }
     }
 
-    /// Re-read the system permission state. Called on launch, while waiting for the user to
-    /// grant Accessibility, and whenever the settings window comes forward — granting a
-    /// permission happens in another app, so nothing else would tell us it changed.
+    /// Re-read the system permission state. Called during onboarding, when the Home page comes
+    /// forward, after the microphone prompt, when the menu opens, and whenever another app comes to
+    /// the front — granting a permission happens in another app, so nothing else would tell us.
     func refreshPermissions() {
         let now = PermissionStatus.current()
         if now != permissions { permissions = now }
+    }
+
+    /// Coming back from System Settings brings some app to the front, so no timer is needed for
+    /// the menu bar icon to follow a permission granted or taken away there.
+    private func watchPermissions() {
+        guard permissionObserver == nil else { return }
+        permissionObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                // Never between a key press and the capture, or a stop and the paste.
+                guard let self, !self.state.isActive else { return }
+                self.refreshPermissions()
+            }
+        }
     }
 
     private func warmModel(_ engine: (any TranscriptionEngine)? = nil) async {
@@ -523,6 +639,12 @@ final class AppCoordinator {
                                                 cancel: d.cancelShortcut) != hotkey.conversationShortcut {
             try? hotkey.setConversationShortcut(nil)
         }
+        // The same for Paste Last Dictation, which gives way to every other action.
+        if PasteLastPolicy.effectiveShortcut(d.pasteLastShortcut, dictation: d.dictationShortcut,
+                                             cancel: d.cancelShortcut,
+                                             conversation: d.conversationShortcut) != hotkey.pasteLastShortcut {
+            try? hotkey.setPasteLastShortcut(nil)
+        }
         do {
             try hotkey.setDictationShortcut(d.dictationShortcut)
         } catch {
@@ -544,6 +666,13 @@ final class AppCoordinator {
         } catch {
             shortcutIssues.append(error.localizedDescription)
         }
+        do {
+            try hotkey.setPasteLastShortcut(PasteLastPolicy.effectiveShortcut(
+                d.pasteLastShortcut, dictation: hotkey.dictationShortcut,
+                cancel: hotkey.cancelShortcut, conversation: hotkey.conversationShortcut))
+        } catch {
+            shortcutIssues.append(error.localizedDescription)
+        }
         if !shortcutIssues.isEmpty {
             hotkeyIssue = shortcutIssues.joined(separator: " ")
         } else if hotkeyArmed {
@@ -562,20 +691,54 @@ final class AppCoordinator {
     /// False until AppDelegate has passed its XCTest/self-test gates. `configureComponents` already
     /// runs from `init`, which is too early to open a socket in those harnesses.
     @ObservationIgnored private var localMCPPermitted = false
+    @ObservationIgnored private var localMCPFailures = 0
+    @ObservationIgnored private var localMCPRetryTask: Task<Void, Never>?
 
     /// Called by AppDelegate once normal startup is certain.
     func permitLocalMCPServer() {
         localMCPPermitted = true
+        localMCPServer.onStateChange = { [weak self] isListening in
+            // The main queue, not a Task: "open" and "lost" must arrive in the order they happened.
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { self?.localMCPStateDidChange(isListening: isListening) }
+            }
+        }
         syncLocalMCPServer()
+    }
+
+    private var localMCPWanted: Bool {
+        localMCPPermitted && !isTerminating && LocalMCPServer.shouldListen(settings.data)
+    }
+
+    private func localMCPStateDidChange(isListening: Bool) {
+        // Late news from a listener that has been switched off meanwhile.
+        guard localMCPWanted else { return }
+        localMCPListening = isListening
+        localMCPPortUnavailable = !isListening
+        localMCPRetryTask?.cancel()
+        guard !isListening else {
+            localMCPFailures = 0
+            return
+        }
+        localMCPFailures += 1
+        let delay = LocalMCPServer.retryDelay(afterFailures: localMCPFailures)
+        localMCPRetryTask = Task { [weak self] in
+            guard (try? await Task.sleep(for: .seconds(delay), tolerance: .seconds(delay / 4))) != nil else { return }
+            self?.syncLocalMCPServer()
+        }
     }
 
     /// The listener follows the AI-agent switches: up only while they grant some access, and
     /// never while quitting. Idempotent, so every settings push may call it.
     private func syncLocalMCPServer() {
-        let wanted = localMCPPermitted && !isTerminating && LocalMCPServer.shouldListen(settings.data)
-        guard wanted else {
-            if localMCPListening { localMCPServer.stop() }
+        localMCPServer.setGrantedScopes(LocalMCPService.scopes(for: settings.data))
+        guard localMCPWanted else {
+            // Whatever the last report said: a listener may still be opening.
+            localMCPServer.stop()
+            localMCPRetryTask?.cancel()
+            localMCPFailures = 0
             localMCPListening = false
+            localMCPPortUnavailable = false
             return
         }
         if localMCPToken == nil {
@@ -589,9 +752,9 @@ final class AppCoordinator {
                 return
             }
         }
-        guard let token = localMCPToken, !localMCPListening else { return }
+        guard let token = localMCPToken else { return }
+        // Does nothing while a listener is already up or opening.
         localMCPServer.start(token: token)
-        localMCPListening = true
     }
 
     /// Re-push settings into components (call after the user edits preferences).
@@ -599,6 +762,13 @@ final class AppCoordinator {
         configureComponents()
         applyAppearance?()
         pill.refresh()   // live-apply pill position / visibility / style
+    }
+
+    /// The microphone choice changed. Prepare its audio graph now, so the next dictation does not
+    /// pay for it at the key press.
+    func microphoneChoiceDidChange() {
+        applySettings()
+        if !state.isActive { rearmAudio() }
     }
 
     /// Reload the persisted active model without discarding the current engine until the
@@ -609,12 +779,13 @@ final class AppCoordinator {
         await prepareModel(settings.activeModel, activateOnSuccess: true)
     }
 
-    /// Build the backend a descriptor asks for. Parakeet runs through FluidAudio,
+    /// Build the backend a descriptor asks for. Parakeet and Cohere run through FluidAudio,
     /// everything else through WhisperKit.
     static func makeEngine(for desc: ModelDescriptor) -> any TranscriptionEngine {
         switch desc.backend {
         case .parakeet:
             return ParakeetEngine(displayName: desc.displayName, variant: desc.parakeetVariant ?? .v3)
+        case .cohere: return CohereEngine(displayName: desc.displayName)
         case .whisperKit: return WhisperKitEngine(modelName: desc.whisperKitName)
         }
     }
@@ -674,7 +845,8 @@ final class AppCoordinator {
             dictationState: state,
             mediaIsBusy: mediaLibrary.isBusy,
             hasActiveInference: activeInference != nil,
-            hasQuarantinedInference: quarantinedInferenceGeneration != nil
+            hasQuarantinedInference: quarantinedInferenceGeneration != nil,
+            currentEngineIsReady: modelState == .ready
         ) == .drainExactlyOnce {
             activatePendingModelIfNeeded()
             drainResult = .drained
@@ -683,6 +855,7 @@ final class AppCoordinator {
         }
 
         performQuarantineReplacement(quarantineReplacementGate.command(after: drainResult))
+        refreshRetryOffer()
         return drainResult
     }
 
@@ -736,7 +909,7 @@ final class AppCoordinator {
     }
 
     /// Cancel the one in-flight model operation. The row stays in a short "Cancelling" state
-    /// until the engine has unwound, then partial files are removed before another retry starts.
+    /// until the engine has unwound, then the files of a new download are removed.
     func cancelModelDownload() {
         guard let task = modelPreparationTask,
               modelPreparationID != nil,
@@ -773,6 +946,7 @@ final class AppCoordinator {
         let purpose: ModelPreparationPurpose = activateOnSuccess ? .activate : .download
         modelPreparationID = operationID
         modelPreparationCancellationRequested = false
+        modelPreparationIsQuickLoad = wasDownloaded && activateOnSuccess
         modelDownloadState = .downloading(
             modelID: desc.id,
             progress: wasDownloaded ? nil : 0,
@@ -832,7 +1006,8 @@ final class AppCoordinator {
                         dictationState: state,
                         mediaIsBusy: mediaLibrary.isBusy,
                         hasActiveInference: activeInference != nil,
-                        hasQuarantinedInference: quarantinedInferenceGeneration != nil
+                        hasQuarantinedInference: quarantinedInferenceGeneration != nil,
+                        currentEngineIsReady: modelState == .ready
                     ) {
                     case .activateNow:
                         clearPendingModel()
@@ -921,9 +1096,11 @@ final class AppCoordinator {
         quarantineReplacementGate.freshEngineCommitted()
     }
 
-    /// Delete a downloaded model's files (never the active one).
+    /// Delete a model's files. Of the active model, only what an interrupted download left.
     func deleteModel(_ desc: ModelDescriptor) {
-        guard desc.id != settings.data.activeModelID else { return }
+        if desc.id == settings.data.activeModelID {
+            guard modelPreparationTask == nil, modelState != .ready, !ModelFiles.isDownloaded(desc) else { return }
+        }
         if pendingModel?.id == desc.id { clearPendingModel() }
         if preparedModelActivation?.descriptor.id == desc.id { preparedModelActivation = nil }
         ModelFiles.delete(desc)
@@ -948,13 +1125,23 @@ final class AppCoordinator {
                 if !self.pillExpanded { self.pill.hide(force: true) }
             }
         }
-        hotkey.onRevisionActivate = { [weak self] in self?.handleActivate(revise: true) }
-        hotkey.onActivate = { [weak self] in self?.handleActivate() }
+        hotkey.onRevisionActivate = { [weak self] in self?.handleActivate(revise: true, fromShortcut: true) }
+        hotkey.onActivate = { [weak self] in self?.handleActivate(fromShortcut: true) }
         hotkey.onConversationActivate = { [weak self] in self?.handleConversationShortcut() }
+        hotkey.onPasteLast = { [weak self] in self?.pasteLastDictation() }
         hotkey.onDeactivate = { [weak self] in self?.handleDeactivate() }
         hotkey.onCancel = { [weak self] in self?.handleCancelShortcut() }
 
-        audio.onLevel = { [weak self] level in self?.appendLevel(level) }
+        audio.onLevel = { [weak self] level in
+            guard let self else { return }
+            // Live typing must not lose sight of a key the user pressed just before the stop
+            // shortcut: the system remembers only the latest one.
+            if let typed = self.liveTyping?.planner.typed, !typed.isEmpty { UserInputMonitor.shared.sample() }
+            self.appendLevel(level)
+        }
+        // A Bluetooth microphone wakes late: the cue means "speak now", so it waits for that.
+        audio.onInputLive = { [weak self] in self?.playStartSound() }
+        audio.onInputSilence = { [weak self] silent in self?.inputIsSilent = silent }
         audio.onAutoStop = { [weak self] in self?.handleAutoStop() }
         audio.onSamples = { [weak self] samples, offset in
             guard let self else { return }
@@ -968,7 +1155,13 @@ final class AppCoordinator {
 
     // MARK: - Hotkey handlers
 
-    private func handleActivate(revise: Bool = false) {
+    /// Around the recording of a new shortcut in Settings. Not during a dictation, which would lose
+    /// the keys that end it.
+    func pauseShortcuts() { if !state.isActive { hotkey.pause() } }
+    func resumeShortcuts() { hotkey.resume() }
+
+    /// `fromShortcut` is false for a click on the pill, which always means what it says.
+    private func handleActivate(revise: Bool = false, fromShortcut: Bool = false) {
         // While a conversation runs, the dictation and correction shortcuts mean "stop" too.
         switch ConversationPolicy.activation(
             revise ? .revisionShortcut : .dictationShortcut,
@@ -981,13 +1174,18 @@ final class AppCoordinator {
         let activationAt = DictationStageTiming.enabled ? ContinuousClock.now : nil
         switch settings.data.interactionMode {
         case .toggle:
-            switch ToggleHotkeyAction.resolve(for: state) {
+            switch ToggleHotkeyAction.resolve(
+                for: state,
+                sinceAutoStop: fromShortcut ? silenceStopAt?.duration(to: .now) : nil
+            ) {
             case .start: startDictation(revise: revise, activationAt: activationAt)
             case .stop: stopDictation()
             case .ignore: break
             }
         case .pushToTalk:
-            if !state.isActive { startDictation(revise: revise, activationAt: activationAt) }
+            if !state.isActive {
+                startDictation(revise: revise, activationAt: activationAt, whileHeld: fromShortcut)
+            }
         }
     }
 
@@ -1028,10 +1226,22 @@ final class AppCoordinator {
 
     // MARK: - Dictation lifecycle
 
+    /// `whileHeld`: a push-to-talk press, whose release is what stops it.
     func startDictation(revise: Bool = false, activationAt: ContinuousClock.Instant? = nil,
-                        conversation conversationMode: Bool = false) {
-        guard !state.isActive, !mediaLibrary.isBusy, !pillRefinement.isBusy,
-              !textRefinement.isBusy, conversation == nil else { return }
+                        conversation conversationMode: Bool = false, whileHeld: Bool = false) {
+        switch DictationStartPolicy.resolve(
+            state: state, mediaIsBusy: mediaLibrary.isBusy, conversationActive: conversation != nil,
+            revise: revise, editorRevisionIsRunning: textRefinement.isBusy
+        ) {
+        case .start: break
+        case .ignore: return
+        case .refuseRevision:
+            setState(.error(String(localized: "A revision is still finishing. Try again shortly.",
+                                   comment: "Error when a text revision is already running")))
+            pill.show()
+            scheduleHide(after: FeedbackTiming.errorHoldSeconds)
+            return
+        }
         hideTask?.cancel()
         idleHideTask?.cancel()
         collapseTask?.cancel()
@@ -1047,11 +1257,20 @@ final class AppCoordinator {
                                      conversation: conversationMode)
         } else {
             Task {
-                guard await audio.requestPermission() else {
+                let granted = await audio.requestPermission()
+                refreshPermissions()
+                guard granted else {
                     setState(.error(String(localized: "Microphone access needed",
                                            comment: "Permission status: Microphone is not granted")))
                     pill.show()
                     scheduleHide(after: FeedbackTiming.errorHoldSeconds)
+                    return
+                }
+                // A second press during the prompt asked twice.
+                guard !state.isActive, conversation == nil else { return }
+                // The key was let go to answer the prompt: nothing would stop this recording.
+                guard !whileHeld || hotkey.isDictationKeyHeld else {
+                    scheduleHide(after: 0)
                     return
                 }
                 beginAuthorizedDictation(revise: revise, activationAt: activationAt,
@@ -1062,9 +1281,6 @@ final class AppCoordinator {
 
     private func beginAuthorizedDictation(revise: Bool, activationAt: ContinuousClock.Instant?,
                                           conversation conversationMode: Bool = false) {
-        // The permission prompt path is asynchronous: never open a second conversation over
-        // something that started meanwhile.
-        if conversationMode, state.isActive || conversation != nil { return }
         activeStageTiming = DictationStageTiming.enabled
             ? DictationStageTiming(activationAt: activationAt, startAt: ContinuousClock.now)
             : nil
@@ -1139,7 +1355,8 @@ final class AppCoordinator {
             beginLiveTypingIfEligible(context: context)
             sessionStart = ContinuousClock.now
             conversation?.segmentStart = sessionStart
-            playStartSound()
+            // Otherwise `onInputLive` plays it once the microphone has woken up.
+            if audio.inputIsLive { playStartSound() }
         } catch {
             activeStageTiming = nil
             closeIncrementalSession()
@@ -1219,7 +1436,9 @@ final class AppCoordinator {
         let filter = settings.data.proximityFilter ?? .off
         guard !AccidentalSession.isAccidental(
             duration: duration, peak: maxAmp, speechLevel: lastSpeechLevel,
-            minimumSpeechLevel: filter.minimumSpeechLevel
+            minimumSpeechLevel: filter.minimumSpeechLevel,
+            sampleCount: samples.count, minimumSamples: context.engine.minimumSamples,
+            inputDelivered: audio.inputIsLive
         ) else {
             discardDeferredSubmit(submitToken)
             setState(.idle)
@@ -1246,7 +1465,10 @@ final class AppCoordinator {
         guard !samples.isEmpty, maxAmp >= AccidentalSession.silencePeak else {
             discardDeferredSubmit(submitToken)
             record(text: "", duration: duration, latency: 0, tag: "no audio", language: context.language)
-            finishWithSavedRecovery(recoveryTask, message: "No audio from the mic")
+            // Exact zero means the input never delivered a signal, not that somebody spoke softly:
+            // there is nothing in that recording to come back to, and only the user could delete it.
+            finishWithSavedRecovery(recoveryTask, message: "No audio from the mic", failure: .noAudio,
+                                    request: DeliveryRequest(context), keepsRecording: maxAmp > 0)
             return
         }
 
@@ -1256,28 +1478,20 @@ final class AppCoordinator {
         if lastSpeechLevel < filter.minimumSpeechLevel {
             discardDeferredSubmit(submitToken)
             record(text: "", duration: duration, latency: 0, tag: "too far", language: context.language)
-            finishWithSavedRecovery(recoveryTask, message: "Too far from the mic")
+            finishWithSavedRecovery(recoveryTask, message: "Too far from the mic", failure: .tooFar,
+                                    request: DeliveryRequest(context))
             return
         }
 
-        // Only transcribe once the model is ready. This also enforces the happens-before
-        // invariant that makes WhisperKitEngine's nonisolated(unsafe) pipe access sound:
-        // transcribe never overlaps the engine's single warm-up write.
-        let sameEngineIsReadyAtStop = modelState == .ready
-            && Self.engineID(transcriber) == Self.engineID(context.engine)
-        guard RecordingReadiness.isReady(
-            wasReadyAtStart: context.modelWasReadyAtStart,
-            sameEngineIsReadyAtStop: sameEngineIsReadyAtStop
-        ) else {
+        // Only transcribe once a model is ready (see `engineForDelivery`, which also waits for one
+        // that is about to be). With none coming, say so now.
+        guard stopEngineDecision(for: context) != .unavailable else {
             discardDeferredSubmit(submitToken)
             record(text: "", duration: duration, latency: 0, tag: "failed", language: context.language)
-            finishWithSavedRecovery(recoveryTask, message: "Model still loading")
+            finishWithSavedRecovery(recoveryTask, message: "Model still loading", shown: modelFailureReason,
+                                    failure: .modelNotReady, request: DeliveryRequest(context))
             return
         }
-        // Freeze this session's engine and language. A settings change while the safety copy is
-        // committing applies to the next dictation, never halfway through this one.
-        let sessionEngine = context.engine
-        let sessionLanguage = context.language
         let backgroundSession = self.backgroundSession
         let streamingSession = self.streamingSession
         // Only an incremental session opened a lease at recording start. Reading the slot
@@ -1315,6 +1529,10 @@ final class AppCoordinator {
         let streamingSession: ActiveStreamingSession?
         let recordingInference: ActiveInference?
         let stageTiming: DictationStageTiming?
+        /// Set when the pill's Try again runs a saved recording once more.
+        var retriedRecording: DictationRecovery? = nil
+        /// When it was spoken.
+        var retriedRecordingDate: Date? { retriedRecording?.createdAt }
     }
 
     private enum DeliveryRole: Equatable {
@@ -1337,15 +1555,13 @@ final class AppCoordinator {
         let stopTime = job.stopTime
         let submitToken = job.submitToken
         let recoveryTask = job.recoveryTask
-        let sessionEngine = context.engine
+        // Frozen with the recording: a settings change applies to the next dictation, never
+        // halfway through this one.
         let sessionLanguage = context.language
         let backgroundSession = job.backgroundSession
         let streamingSession = job.streamingSession
         let recordingInference = job.recordingInference
         let segment = job.role.segment
-        // Quitting while earlier turns wait in the chain: never paste into whatever happens to
-        // be focused while the app is going away (the same rule `stopDictation` applies).
-        let shouldAutoPaste = job.shouldAutoPaste && !(segment != nil && isTerminating)
         do {
             var stageTiming = job.stageTiming
             var timingOutcome: DictationStageTiming.Outcome = .interrupted
@@ -1355,17 +1571,24 @@ final class AppCoordinator {
             // atomic commit before reporting recovery, while confirmed delivery deletes only an
             // already-committed record. Thus a normal disk delay cannot sit on stop→inference.
             guard !Task.isCancelled else { return }
-            if let segment {
-                // A segment waited behind earlier ones; the engine it was captured for must still
-                // be the healthy, idle, current engine. After a timeout or cancellation it is
-                // quarantined and must never be handed another utterance.
-                guard self.conversationEngineIsUsable(for: context, conversationID: segment.conversationID) else {
-                    self.record(text: "", duration: duration, latency: 0, tag: "failed",
-                                language: sessionLanguage)
+            let readyEngine = await self.engineForDelivery(of: context, conversationID: segment?.conversationID)
+            // The user may have cancelled while the model was loading.
+            guard !Task.isCancelled else { return }
+            guard let sessionEngine = readyEngine else {
+                self.record(text: "", duration: duration, latency: 0, tag: "failed",
+                            language: sessionLanguage,
+                            retryOf: job.retriedRecordingDate)
+                if let segment {
                     self.conversationSegmentFailed(segment, recoveryTask: recoveryTask,
-                                                   message: "Model not ready", endsConversation: true)
-                    return
+                                                   message: "Model not ready", shown: self.modelFailureReason,
+                                                   endsConversation: true)
+                } else {
+                    self.finishWithSavedRecovery(recoveryTask,
+                                                 message: "Model still loading", shown: self.modelFailureReason,
+                                                 failure: .modelNotReady, request: DeliveryRequest(context),
+                                                 retrying: job.retriedRecording)
                 }
+                return
             }
             stageTiming?.inferenceTaskStartedAt = ContinuousClock.now
             let activeInference = recordingInference ?? self.beginInference(engine: sessionEngine)
@@ -1374,7 +1597,7 @@ final class AppCoordinator {
                 let generation = activeInference.generation
                 stageTiming?.inferenceAwaitStartedAt = ContinuousClock.now
                 let output = try await TranscriptionDeadline.run(
-                    for: .seconds(30),
+                    for: engine.inferenceLimit(sampleCount: samples.count),
                     onOperationFinished: { [weak self] in
                         // Incremental sessions own their lifecycle callback from recording
                         // start, including cancellation before the user stops.
@@ -1408,17 +1631,16 @@ final class AppCoordinator {
                 // Confident words get exactly the strict rules; only words the engine itself
                 // was unsure of may take the looser, sound-alike vocabulary match.
                 let confidenceCorrection = self.vocabulary.corrector.correct(output)
-                // Before spoken formatting, so "Yeah." becomes "Sì." rather than being formatted
-                // as English. Narrow by design; see `ShortUtteranceFix`.
-                var corrected = ShortUtteranceFix.apply(
-                    confidenceCorrection.text, spoken: self.settings.data.effectiveSpokenLanguages
-                )
                 // Spoken commands ("virgola", "a capo") are opt-in: converting words to
                 // punctuation silently rewrites prose for anyone who didn't ask for it.
-                if self.settings.data.spokenCommandsEnabled {
-                    corrected = SpokenFormatting.apply(corrected, language: sessionLanguage)
-                }
-                let trimmed = corrected.trimmingCharacters(in: .whitespacesAndNewlines)
+                let trimmed = DictationText.finish(
+                    confidenceCorrection.text, sessionLanguage: sessionLanguage,
+                    spokenLanguages: self.settings.data.effectiveSpokenLanguages,
+                    spokenCommands: self.settings.data.spokenCommandsEnabled
+                )
+                // A line break said on its own is delivered, but there is nothing in it to
+                // revise, show, list in History or keep a recording for.
+                let hasWords = DictationText.hasWords(trimmed)
                 if let segment, ConversationPolicy.discardsTranscript(trimmed) {
                     // A gap the model heard nothing in (a cough, a breath): not a failure in a
                     // conversation, and not worth a History row or a retained recording.
@@ -1426,7 +1648,10 @@ final class AppCoordinator {
                     self.conversationSegmentFinished(segment, result: .discarded)
                     return
                 }
-                if AccidentalSession.isAccidental(duration: duration, transcriptIsEmpty: trimmed.isEmpty) {
+                // A recording that is already in History is never a mis-tap, and line breaks alone
+                // are no transcript of it: only the user deletes it.
+                let isRetry = job.retriedRecording != nil
+                if !isRetry, AccidentalSession.isAccidental(duration: duration, transcriptIsEmpty: trimmed.isEmpty) {
                     // Nothing said in a brief open-and-close: close as quietly as a mis-tap.
                     self.pendingRecoveryTask = nil
                     self.deleteSavedRecovery(recoveryTask)
@@ -1434,10 +1659,13 @@ final class AppCoordinator {
                     self.scheduleHide(after: 0.0)
                     return
                 }
-                if trimmed.isEmpty {
+                if trimmed.isEmpty || (isRetry && !hasWords) {
                     self.record(text: "", duration: duration, latency: 0, tag: "no speech",
-                                language: sessionLanguage)
-                    self.finishWithSavedRecovery(recoveryTask, message: "No speech detected")
+                                language: sessionLanguage,
+                                retryOf: job.retriedRecordingDate)
+                    self.finishWithSavedRecovery(recoveryTask, message: "No speech detected", failure: .noSpeech,
+                                                 request: DeliveryRequest(context),
+                                                 retrying: job.retriedRecording)
                     return
                 }
                 let originalText = context.preferences.format(trimmed)
@@ -1450,24 +1678,29 @@ final class AppCoordinator {
                         : nil
                 }
                 var deliveryText = originalText
-                if let action = context.revisionAction {
+                if let action = context.revisionAction, hasWords {
                     self.isRevising = true
                     do {
-                        // A separately opened settings preview must finish before another model request.
-                        guard !self.textRefinement.isBusy else {
+                        // One model request at a time. The pill's preview that this dictation
+                        // superseded needs a moment to let go; one open in Settings may finish.
+                        guard await BoundedWait.until(within: Self.revisionSlotWaitLimit, {
+                            !self.textRefinement.isBusy && !self.pillRefinement.isBusy
+                        }) else {
                             throw WritingError.unavailable(String(localized: "A revision is still finishing. Try again shortly.",
                                                                           comment: "Error when a text revision is already running"))
                         }
                         let revised = try await self.pillRefinement.reviseBeforeInsertion(trimmed, action: action)
                         try Task.checkCancellation()
-                        deliveryText = context.preferences.format(revised)
+                        deliveryText = context.preferences.format(
+                            DictationText.restoringLineBreaks(of: trimmed, around: revised))
                     } catch {
                         self.isRevising = false
                         guard !Task.isCancelled else { return }
                         self.lastTranscript = originalText
                         self.record(text: originalText, duration: duration, latency: 0,
                                     tag: "revision failed", language: sessionLanguage,
-                                    uncertainSpans: uncertainSpans())
+                                    uncertainSpans: uncertainSpans(),
+                                    retryOf: job.retriedRecordingDate)
                         self.markRecoveryOutcome(recoveryTask, description: error.localizedDescription,
                                                  transcript: originalText)
                         self.pendingRecoveryTask = nil
@@ -1477,7 +1710,10 @@ final class AppCoordinator {
                     }
                     self.isRevising = false
                 }
-                self.lastTranscript = deliveryText
+                if hasWords { self.lastTranscript = deliveryText }
+                // Quitting meanwhile: never paste into whatever happens to be focused while the
+                // app is going away (the same rule `stopDictation` applies).
+                let shouldAutoPaste = job.shouldAutoPaste && !self.isTerminating
                 var kind: DictationState.SuccessKind
                 // Persisted in English: `HistoryTimeline` matches recovery descriptions by text.
                 // Screens translate them through `DictationRecovery.displayFailureDescription`.
@@ -1554,7 +1790,8 @@ final class AppCoordinator {
                                 + elapsed.attoseconds / 1_000_000_000_000_000)
                             self.record(text: originalText, duration: duration, latency: latency,
                                         tag: "clipboard failed", language: sessionLanguage,
-                                        uncertainSpans: uncertainSpans())
+                                        uncertainSpans: uncertainSpans(),
+                                        retryOf: job.retriedRecordingDate)
                             self.markRecoveryOutcome(
                                 recoveryTask,
                                 description: "Clipboard write failed",
@@ -1580,7 +1817,8 @@ final class AppCoordinator {
                             + elapsed.attoseconds / 1_000_000_000_000_000)
                         self.record(text: originalText, duration: duration, latency: latency,
                                     tag: "clipboard failed", language: sessionLanguage,
-                                    uncertainSpans: uncertainSpans())
+                                    uncertainSpans: uncertainSpans(),
+                                    retryOf: job.retriedRecordingDate)
                         self.markRecoveryOutcome(
                             recoveryTask,
                             description: "Clipboard write failed",
@@ -1609,8 +1847,12 @@ final class AppCoordinator {
                 if let segment {
                     // The pill keeps listening; only text with nowhere to go changes it.
                     self.conversationSegmentFinished(segment, result: .delivered(kind, text: deliveryText))
-                } else {
+                } else if hasWords {
                     self.showSuccess(kind)
+                } else {
+                    // The cards would show the previous transcript: the new line speaks for itself.
+                    self.setState(.idle)
+                    self.scheduleHide(after: 0)
                 }
                 stageTiming?.feedbackReturnedAt = ContinuousClock.now
                 timingOutcome = switch kind {
@@ -1619,6 +1861,11 @@ final class AppCoordinator {
                 case .submitFailed: .submitFailed
                 case .copiedToClipboard: .clipboard
                 }
+                guard hasWords else {
+                    self.pendingRecoveryTask = nil
+                    self.deleteSavedRecovery(recoveryTask)
+                    return
+                }
                 if segment == nil, context.revisionAction == nil {
                     self.offerPillWriting(context.writingRule, recordedApp: context.applicationBundleID, kind: kind)
                 }
@@ -1626,7 +1873,8 @@ final class AppCoordinator {
                 self.lastTranscriptUncertainty = spans.map { UncertainTranscript(text: originalText, spans: $0) }
                 self.record(text: originalText, duration: duration, latency: latency,
                             tag: context.revisionAction == nil ? nil : "revised",
-                            language: sessionLanguage, uncertainSpans: spans)
+                            language: sessionLanguage, uncertainSpans: spans,
+                            retryOf: job.retriedRecordingDate)
                 self.pendingRecoveryTask = nil
                 if shouldAutoPaste {
                     let deliveryToken = UUID()
@@ -1668,17 +1916,16 @@ final class AppCoordinator {
                                       outcome, submitWasPosted: submitWasPosted
                                   )
                             else { return }
-                            // The brief "pasted" pill may already have hidden; a failed paste still
-                            // reopens it with Copy. Anything else (a new dictation) wins.
-                            switch self.state {
-                            case .success(.pastedUnverified): break
-                            case .idle where refinedKind == .copiedToClipboard: break
-                            default: return
-                            }
+                            let presentation = LateVerificationPresentation.resolve(
+                                state: self.state, refined: refinedKind)
+                            guard presentation != .ignore else { return }
                             // This refinement invalidates the original unverified-paste hide token;
                             // route it through the shared helper so the confirmed checkmark cannot
                             // remain on screen indefinitely.
                             self.showSuccess(refinedKind)
+                            // With "Always show" off the window left with the "pasted" pill, and a
+                            // new state alone does not bring it back.
+                            if presentation == .reopen { self.pill.show() }
                         }
                     }
                 } else {
@@ -1707,7 +1954,8 @@ final class AppCoordinator {
                     return
                 }
                 self.record(text: "", duration: duration, latency: 0, tag: "failed",
-                            language: sessionLanguage)
+                            language: sessionLanguage,
+                            retryOf: job.retriedRecordingDate)
                 if let segment {
                     // A timed-out engine is quarantined above; every later segment would fail the
                     // same way, so the conversation ends rather than keep capturing into errors.
@@ -1716,7 +1964,9 @@ final class AppCoordinator {
                                                    endsConversation: Self.isTimeout(error))
                     return
                 }
-                self.finishWithSavedRecovery(recoveryTask, message: error.localizedDescription)
+                self.finishWithSavedRecovery(recoveryTask, message: error.localizedDescription,
+                                             failure: .transcription, request: DeliveryRequest(context),
+                                             retrying: job.retriedRecording)
             }
         }
     }
@@ -1883,9 +2133,7 @@ final class AppCoordinator {
         // The same transcript transforms the final path applies first, so a stable word is
         // typed in its final spelling and the stop-time edit stays small.
         var display = vocabulary.corrector.correct(hypothesis)
-        if session.capitalize, let first = display.firstIndex(where: { !$0.isWhitespace }) {
-            display.replaceSubrange(first...first, with: String(display[first]).uppercased())
-        }
+        if session.capitalize { display = SentenceCase.capitalizingFirst(display) }
         let proposal = session.planner.propose(partial: display)
         switch LiveTypingPolicy.decide(liveTypingConditions(for: session)) {
         case .abort(let reason):
@@ -1950,7 +2198,7 @@ final class AppCoordinator {
               !session.planner.typed.isEmpty,
               LiveTypingPolicy.decide(liveTypingConditions(for: session)) == .write
         else { return }
-        _ = liveTyper.post(session.planner.revertEdit)
+        guard liveTyper.post(session.planner.revertEdit) else { return }
         liveTyping?.planner.commit(session.planner.revertEdit)
     }
 
@@ -1983,24 +2231,208 @@ final class AppCoordinator {
         case .cancelNow, .ordinary:
             break
         }
+        var undoable = undoableRecording()
         // Everything still queued in a conversation is abandoned with the rest; the running
         // inference (if any) is quarantined below exactly as for an ordinary dictation.
         conversation?.chain.cancelAll()
+        let recoveryTasksToDiscard = (conversation?.chain.unfinishedSafetyCopies ?? [])
+            + [pendingRecoveryTask].compactMap { $0 }
         clearConversation()
-        let recoveryTaskToDiscard = pendingRecoveryTask
         discardDeferredSubmit(deferredSubmitToken)
         transcriptionTask?.cancel()
         isRevising = false
         revertLiveTypingIfSafe()
+        if liveTyping?.planner.typed.isEmpty == false { undoable?.request.fieldHoldsLiveText = true }
         closeIncrementalSession()
         replaceActiveInferenceAfterCancellation()
         pendingRecoveryTask = nil
+        let discarded = undoable.flatMap(discardKeepingForUndo)
         audio.cancel()
         recordingContext = nil
         rearmAudio()
         setState(.cancelled)
-        discardRecoveryAfterExplicitCancellation(recoveryTaskToDiscard)
-        scheduleHide(after: 0.0)
+        for task in recoveryTasksToDiscard { discardRecoveryAfterExplicitCancellation(task) }
+        discardedRecording = discarded
+        presentOutcome(for: discarded == nil ? 0 : PillOffer.undoDiscard.holdSeconds)
+    }
+
+    // MARK: - Undo and Try again on the pill
+
+    /// The recording being cancelled, when it is one that Undo is offered for.
+    private func undoableRecording() -> (duration: Double, request: DeliveryRequest)? {
+        guard let recordingContext else { return nil }
+        let recorded = sessionStart.duration(to: .now).components
+        let duration = Double(recorded.seconds) + Double(recorded.attoseconds) / 1e18
+        guard DiscardedRecordingPolicy.offersUndo(
+            state: state, conversationActive: conversation != nil, duration: duration
+        ) else { return nil }
+        return (duration, DeliveryRequest(recordingContext))
+    }
+
+    /// Ends the capture like a stop instead of a cancel, to hold on to what it heard.
+    private func discardKeepingForUndo(
+        _ recording: (duration: Double, request: DeliveryRequest)
+    ) -> DiscardedRecording? {
+        let samples = audio.stop()
+        var peak: Float = 0
+        if !samples.isEmpty { vDSP_maxmgv(samples, 1, &peak, vDSP_Length(samples.count)) }
+        guard DiscardedRecordingPolicy.isWorthKeeping(peak: peak) else { return nil }
+        return DiscardedRecording(samples: samples, duration: recording.duration,
+                                  speechLevel: audio.lastSpeechLevel, request: recording.request)
+    }
+
+    /// Schedules the end of an outcome that may carry a `pillOffer`.
+    private func presentOutcome(for seconds: Double) {
+        pointerPredatesOffer = true
+        retryWasOffered = pillOffer == .retryTranscription
+        scheduleHide(after: seconds)
+    }
+
+    /// The model can come back while its failure is still on the pill. The button then appears by
+    /// itself, and gets its full time from there.
+    private func refreshRetryOffer() {
+        guard failedDictation != nil, pillVisible else { return }
+        let isOffered = pillOffer == .retryTranscription
+        guard isOffered != retryWasOffered else { return }
+        retryWasOffered = isOffered
+        // Also when the button goes away: with nothing left to click, the pointer's exit would
+        // not restart a countdown it had paused.
+        copiedPillHoverPaused = false
+        scheduleHide(after: isOffered ? PillOffer.retryTranscription.holdSeconds : FeedbackTiming.errorHoldSeconds)
+    }
+
+    /// Undo: from here on it is the dictation it would have been, safety copy first. When no engine
+    /// comes back in time the copy stays in History, like any other failure.
+    func undoDiscard() {
+        guard pillOffer == .undoDiscard, let discarded = discardedRecording else { return }
+        let undoneAt = ContinuousClock.now
+        hideTask?.cancel()
+        idleHideTask?.cancel()
+        activeDeliveryRecoveryID = nil
+        lastSpeechLevel = discarded.speechLevel
+        setState(.transcribing)
+        pill.show()
+        let recoveryTask = saveRecovery(
+            samples: discarded.samples, duration: discarded.duration,
+            language: discarded.request.preferences.language, modelID: settings.activeModel.id
+        )
+        pendingRecoveryTask = recoveryTask
+        guard !mediaLibrary.isBusy else {
+            // A file or a meeting took the engine in these few seconds.
+            finishWithSavedRecovery(recoveryTask, message: "Transcription did not finish",
+                                    failure: .transcription, request: discarded.request)
+            return
+        }
+        let job = redeliveryJob(discarded.request, samples: discarded.samples, duration: discarded.duration,
+                                requestedAt: undoneAt, recoveryTask: recoveryTask)
+        transcriptionTask = Task { [weak self] in await self?.deliverTranscription(job) }
+    }
+
+    /// Try again on the failure pill. The user is still in the app they dictated into, so the text
+    /// goes there; History's Retry copies it instead.
+    func retryFailedDictation() {
+        guard pillOffer == .retryTranscription, let failed = failedDictation else { return }
+        retryRecovery(failed.recovery, destination: .focusedField(failed.request))
+    }
+
+    /// The same delivery as a dictation, on the engine that is ready now: vocabulary, spoken
+    /// formatting and the app's format, the focus checks, and a recording that is deleted only
+    /// once the text is known to have landed.
+    private func redeliveryJob(_ request: DeliveryRequest, samples: [Float], duration: Double,
+                               requestedAt: ContinuousClock.Instant,
+                               recoveryTask: Task<UUID?, Never>) -> DeliveryJob {
+        let pastes = settings.data.autoPasteIntoFocus && !request.fieldHoldsLiveText
+        return DeliveryJob(
+            role: .dictation,
+            context: RecordingTranscriptionContext(
+                engine: transcriber,
+                applicationBundleID: request.applicationBundleID,
+                writingRule: request.writingRule,
+                revisionAction: request.revisionAction,
+                fieldHoldsLiveText: request.fieldHoldsLiveText,
+                preferences: request.preferences,
+                modelID: settings.activeModel.id,
+                // Makes `engineForDelivery` look for an engine, and wait for one being rebuilt.
+                modelWasReadyAtStart: false,
+                autoPasteIntoFocus: pastes,
+                transcriptionMode: .batch
+            ),
+            samples: samples, duration: duration, stopTime: requestedAt,
+            shouldAutoPaste: pastes, submitToken: nil,
+            recoveryTask: recoveryTask, backgroundSession: nil, streamingSession: nil,
+            recordingInference: nil, stageTiming: nil
+        )
+    }
+
+    // MARK: - Paste Last Dictation
+
+    var latestTranscript: String {
+        PasteLastPolicy.text(lastTranscript: lastTranscript, history: history.entries)
+    }
+
+    /// nil when the shortcut is off or collides with another one.
+    var pasteLastShortcut: Shortcut? {
+        let d = settings.data
+        return PasteLastPolicy.effectiveShortcut(d.pasteLastShortcut, dictation: d.dictationShortcut,
+                                                 cancel: d.cancelShortcut, conversation: d.conversationShortcut)
+    }
+
+    /// Set from the request until the keys are posted.
+    @ObservationIgnored private var pasteLastTask: Task<Void, Never>?
+
+    /// The menu item and its shortcut: the last text once more, into whatever has focus now, with
+    /// the same focus and password checks and clipboard restore as a dictation. It pastes also when
+    /// automatic insertion is off, because here the user asked for it. Not a new dictation: nothing
+    /// is added to History or to the statistics.
+    func pasteLastDictation() {
+        let text = latestTranscript
+        guard !isTerminating, pasteLastTask == nil,
+              PasteLastPolicy.isAvailable(state: state, text: text) else { return }
+        // The pill's cards show `lastTranscript`; after a relaunch the text came from History.
+        if lastTranscript != text { lastTranscript = text }
+        // Every new session replaces it, so a result that arrives late leaves that session's pill alone.
+        let token = UUID()
+        activeDeliveryRecoveryID = token
+        pasteLastTask = Task { [weak self] in
+            guard let self else { return }
+            let delivery = await self.injector.injectDelivery(text, textIsPreprocessed: true)
+            self.pasteLastTask = nil
+            guard self.activeDeliveryRecoveryID == token else { return }
+            switch delivery.initialResult {
+            case .pasteUnverified:
+                self.presentPasteLast(.pastedUnverified, reveals: true)
+            case .copiedToClipboard, .secureFieldBlocked:
+                self.presentPasteLast(.copiedToClipboard, reveals: true)
+            case .clipboardWriteFailed:
+                guard self.pillOffer != .undoDiscard else { return }
+                self.setState(.error(String(localized: "Copy failed — transcript remains in History", comment: "Pill error")))
+                self.pill.show()
+                self.scheduleHide(after: FeedbackTiming.errorHoldSeconds)
+            case .cancelled:
+                return
+            }
+            guard let outcome = await delivery.verificationOutcome(),
+                  self.activeDeliveryRecoveryID == token,
+                  let refined = AppFeedbackPresentation.successAfterPostedInputVerification(outcome)
+            else { return }
+            let presentation = PasteLastPolicy.latePresentation(state: self.state, refined: refined)
+            guard presentation != .ignore else { return }
+            self.presentPasteLast(refined, reveals: presentation == .reopen)
+        }
+    }
+
+    private func presentPasteLast(_ kind: DictationState.SuccessKind, reveals: Bool) {
+        guard PasteLastPolicy.takesPill(from: pillOffer, writingVisible: pillWritingVisible, for: kind) else { return }
+        idleHideTask?.cancel()
+        collapseTask?.cancel()
+        pillExpanded = false
+        if pillWritingVisible {
+            pillWritingVisible = false
+            pillWritingExpanded = false
+            pillRefinement.clear()
+        }
+        showSuccess(kind)
+        if reveals { pill.show() }
     }
 
     /// Toggle the idle pill's Dynamic-Island menu (Play / Quit). Only meaningful when idle.
@@ -2051,6 +2483,8 @@ final class AppCoordinator {
     func beginTermination() {
         guard !isTerminating else { return }
         isTerminating = true
+        discardedRecording = nil
+        pasteLastTask?.cancel()
         hideTask?.cancel()
         idleHideTask?.cancel()
         collapseTask?.cancel()
@@ -2066,12 +2500,11 @@ final class AppCoordinator {
     func finishDictationForTermination() async {
         if case .listening = state { stopDictation() }
         guard let task = transcriptionTask else { return }
-        _ = await withTaskGroup(of: Void.self) { group in
-            group.addTask { await task.value }
-            group.addTask { try? await Task.sleep(for: .seconds(20)) }
-            await group.next()
-            group.cancelAll()
-        }
+        guard await !BoundedWait.finishes(task, within: .seconds(20)) else { return }
+        // The words are not in History yet, so the audio on disk is the only copy of them.
+        let safetyCopies = (conversation?.chain.unfinishedSafetyCopies ?? [])
+            + [pendingRecoveryTask].compactMap { $0 }
+        for copy in safetyCopies { _ = await BoundedWait.finishes(copy, within: .seconds(2)) }
     }
 
     /// A failed persistence flush keeps the app open; restore services only after the user elects
@@ -2081,6 +2514,8 @@ final class AppCoordinator {
         isTerminating = false
         ensureHotkey()
         pill.refresh()
+        // Quitting took Undo away and stopped its countdown, and the pill's menu opens only at rest.
+        if state == .cancelled { scheduleHide(after: 0) }
         syncLocalMCPServer()
     }
 
@@ -2182,6 +2617,11 @@ final class AppCoordinator {
     private func setState(_ new: DictationState) {
         scheduledTransitionGate.invalidate()
         if new != state || !new.isTranscriptCardCandidate { copiedPillHoverPaused = false }
+        // Both belong to the outcome that is leaving; whoever sets the next one adds its own after
+        // this. It is also what releases a discarded recording, whichever way its pill ends.
+        if discardedRecording != nil { discardedRecording = nil }
+        if failedDictation != nil { failedDictation = nil }
+        if inputIsSilent { inputIsSilent = false }
         if new != state || new != .success(.copiedToClipboard) {
             transcriptExpanded = false
         }
@@ -2237,24 +2677,35 @@ final class AppCoordinator {
     /// Hiding resets hover without touching the auto-hide, which `pillPointerDidChange` would re-arm.
     func clearPillPointer() {
         if pillPointerInside { pillPointerInside = false }
+        // Undo is the exception. Hidden while hovered, it would never see the pointer leave, and the
+        // discarded recording would stay in memory with no pill to show for it.
+        if copiedPillHoverPaused, discardedRecording != nil {
+            copiedPillHoverPaused = false
+            scheduleHide(after: 0)
+        }
     }
 
     /// Reported by PillController when the pointer crosses the drawn pill's edge. Hovering the
     /// copied pill pauses its auto-hide so Copy/Expand/Close stay reachable; leaving re-arms it.
+    /// Undo and Try again hold the same way.
     func pillPointerDidChange(inside: Bool) {
         if pillPointerInside != inside { pillPointerInside = inside }
+        // The controller reports after every state change, so a pointer that is elsewhere clears it.
+        if !inside { pointerPredatesOffer = false }
+        let offer = pillOffer
         switch TranscriptPillPolicy.hoverAction(
-            isCopiedState: transcriptCardVisible,
+            hasControls: transcriptCardVisible || offer != nil,
             writingVisible: pillWritingVisible,
             pointerInside: inside,
-            pausedByHover: copiedPillHoverPaused
+            pausedByHover: copiedPillHoverPaused,
+            pointerWasAlreadyThere: offer != nil && pointerPredatesOffer
         ) {
         case .pause:
             copiedPillHoverPaused = true
             hideTask?.cancel()
         case .resume:
             copiedPillHoverPaused = false
-            scheduleHide(after: transcriptCardHoldSeconds())
+            scheduleHide(after: pointerHoldSeconds())
         case .none:
             break
         }
@@ -2278,6 +2729,14 @@ final class AppCoordinator {
     func setPillVisible(_ visible: Bool) {
         guard pillVisible != visible else { return }
         pillVisible = visible
+    }
+
+    func deleteHistoryEntry(_ entry: HistoryEntry) {
+        if PasteLastPolicy.forgets(lastTranscript: lastTranscript, deleting: entry, history: history.entries) {
+            lastTranscript = ""
+            lastTranscriptUncertainty = nil
+        }
+        history.delete(entry)
     }
 
     func clearTranscriptionHistory() {
@@ -2305,7 +2764,7 @@ final class AppCoordinator {
         // The click itself happens under the pointer; keep the hover pause rather than
         // starting a countdown the user is still inside.
         guard !copiedPillHoverPaused else { return }
-        scheduleHide(after: transcriptCardHoldSeconds())
+        scheduleHide(after: pointerHoldSeconds())
     }
 
     /// The conversation card's Copy: the whole conversation's unpasted text, not one segment.
@@ -2323,7 +2782,7 @@ final class AppCoordinator {
               TranscriptPillPolicy.canExpand(lastTranscript) else { return }
         transcriptExpanded.toggle()
         guard !copiedPillHoverPaused else { return }
-        scheduleHide(after: transcriptCardHoldSeconds())
+        scheduleHide(after: pointerHoldSeconds())
     }
 
     private func scheduleHide(after delay: Double) {
@@ -2365,8 +2824,11 @@ final class AppCoordinator {
         audio.prearm()
     }
 
+    /// - Parameter retried: when the recording was spoken, if this is its Try again. The entry then
+    ///   takes that date, and another failure adds none: the first one is already listed.
     private func record(text: String, duration: Double, latency: Int, tag: String?, language: String? = nil,
-                        uncertainSpans: [UncertainSpan]? = nil) {
+                        uncertainSpans: [UncertainSpan]? = nil, retryOf retried: Date? = nil) {
+        if retried != nil, text.isEmpty { return }
         let words = text.split(whereSeparator: \.isWhitespace).count
         var language = language ?? settings.data.defaultLanguage
         // Record what was actually spoken, not the literal "auto": without it, drift towards
@@ -2375,12 +2837,26 @@ final class AppCoordinator {
            let detected = SpokenLanguages.detected(in: text, among: settings.data.effectiveSpokenLanguages) {
             language = detected
         }
-        let entry = HistoryEntry(date: Date(), text: text, durationSeconds: duration,
+        let entry = HistoryEntry(date: retried ?? Date(), text: text, durationSeconds: duration,
                                  wordCount: words, latencyMs: latency,
                                  appName: sessionApp.name, appBundleID: sessionApp.bundleID,
                                  language: language, tag: tag,
-                                 speechLevel: lastSpeechLevel, uncertainSpans: uncertainSpans)
+                                 speechLevel: lastSpeechLevel, uncertainSpans: uncertainSpans,
+                                 storedAt: retried == nil ? nil : Date())
         history.add(entry)
+        history.purge(retentionMinutes: settings.data.effectiveRetention.minutes)
+    }
+
+    /// "Keep History" for an app that stays open for days: `HistoryRetentionTimer` calls this.
+    private func applyHistoryRetention() {
+        history.purge(retentionMinutes: settings.data.effectiveRetention.minutes)
+        pruneRecoveries()
+    }
+
+    /// The user changed "Keep History".
+    func historyRetentionDidChange() {
+        applyHistoryRetention()
+        historyRetentionTimer.start(retentionMinutes: settings.data.effectiveRetention.minutes)
     }
 
     // MARK: - Conversation mode
@@ -2407,7 +2883,10 @@ final class AppCoordinator {
     private func handleAutoStop() {
         switch ConversationPolicy.autoStop(conversationActive: conversation != nil, state: state,
                                            captureContinues: audio.canCutSegment) {
-        case .ordinary: stopDictation()
+        case .ordinary:
+            // Not after a microphone change, where dictating again at once is the natural move.
+            if settings.data.vadEnabled, audio.canCutSegment { silenceStopAt = .now }
+            stopDictation()
         case .deliverSegmentAndContinue: cutConversationSegment()
         case .endConversation: endConversation()
         }
@@ -2506,7 +2985,8 @@ final class AppCoordinator {
         let filter = settings.data.proximityFilter ?? .off
         guard ConversationPolicy.segmentDisposition(
             duration: duration, peak: maxAmp, speechLevel: lastSpeechLevel,
-            minimumSpeechLevel: filter.minimumSpeechLevel
+            minimumSpeechLevel: filter.minimumSpeechLevel,
+            sampleCount: samples.count, minimumSamples: context.engine.minimumSamples
         ) == .transcribe else { return }
 
         // Same safety copy as an ordinary stop, started now so it overlaps the wait for
@@ -2521,25 +3001,9 @@ final class AppCoordinator {
             backgroundSession: nil, streamingSession: nil, recordingInference: nil,
             stageTiming: nil
         )
-        transcriptionTask = session.chain.enqueue { [weak self] in
+        transcriptionTask = session.chain.enqueue(safetyCopy: recoveryTask) { [weak self] in
             await self?.deliverTranscription(job)
         }
-    }
-
-    /// Checked by each segment when its turn in the chain comes, not when it was captured:
-    /// an earlier segment may have timed out and quarantined the engine meanwhile.
-    private func conversationEngineIsUsable(for context: RecordingTranscriptionContext,
-                                            conversationID: UUID) -> Bool {
-        guard let session = conversation, session.id == conversationID, !session.engineRetired else {
-            return false
-        }
-        let sameEngineIsReady = modelState == .ready
-            && Self.engineID(transcriber) == Self.engineID(context.engine)
-        return activeInference == nil
-            && quarantinedInferenceGeneration == nil
-            && Self.engineID(transcriber) == Self.engineID(context.engine)
-            && RecordingReadiness.isReady(wasReadyAtStart: context.modelWasReadyAtStart,
-                                          sameEngineIsReadyAtStop: sameEngineIsReady)
     }
 
     private func conversationSegmentFinished(_ segment: (conversationID: UUID, index: Int),
@@ -2579,7 +3043,8 @@ final class AppCoordinator {
     /// Keeps the clipboard holding the whole unpasted conversation, not only its latest turn,
     /// and grows the pill card with it.
     private func publishConversationTranscript() {
-        guard let session = conversation else { return }
+        // Line breaks alone are nothing to show or copy.
+        guard let session = conversation, session.outcome.copiedTranscript.hasWords else { return }
         let text = session.outcome.copiedTranscript.text
         guard text != conversationCopiedTranscript else { return }
         conversationCopiedTranscript = text
@@ -2590,7 +3055,7 @@ final class AppCoordinator {
 
     private func conversationSegmentFailed(_ segment: (conversationID: UUID, index: Int),
                                            recoveryTask: Task<UUID?, Never>,
-                                           message: String, endsConversation: Bool) {
+                                           message: String, shown: String? = nil, endsConversation: Bool) {
         // The retryable copy is kept and labelled, as `finishWithSavedRecovery` does, but the
         // listening state is left alone: the conversation reports failures once, at its end.
         Task { @MainActor [weak self] in
@@ -2602,7 +3067,8 @@ final class AppCoordinator {
             if let recovery { self.upsertRecovery(recovery) } else { self.refreshRecoveries() }
         }
         guard var session = conversation, session.id == segment.conversationID else { return }
-        session.outcome.record(.failed(DictationRecovery.localizedFailureDescription(message)), index: segment.index)
+        session.outcome.record(.failed(shown ?? DictationRecovery.localizedFailureDescription(message)),
+                               index: segment.index)
         if endsConversation { session.engineRetired = true }
         conversation = session
         if endsConversation, state == .listening { endConversation() }
@@ -2646,6 +3112,66 @@ final class AppCoordinator {
         conversationActive = false
         conversationCopiedTranscript = ""
         conversationCopyRefusedAt = nil
+    }
+
+    // MARK: - The engine for a finished recording
+
+    /// Long enough for a load from disk or a rebuild; the pill shows "transcribing" meanwhile.
+    private static let engineWaitLimit: Duration = .seconds(20)
+    private static let revisionSlotWaitLimit: Duration = .seconds(5)
+
+    /// The active engine may take an utterance right now. `transcribe` before the end of the
+    /// warm-up would break the invariant that makes `WhisperKitEngine`'s `nonisolated(unsafe)`
+    /// pipe sound, so a new engine counts only once `modelState` says so.
+    private var currentEngineIsReady: Bool {
+        modelState == .ready && activeInference == nil && quarantinedInferenceGeneration == nil
+            && !quarantineReplacementGate.replacementRequired && quarantineRebuildTask == nil
+    }
+
+    /// Some task will make an engine ready within seconds. The steps hand over to one another, so
+    /// each has to be named: a cancelled call still returning, the rebuild that follows it, a
+    /// candidate waiting to be activated, a load from disk. A download can take minutes and holds
+    /// up all the others.
+    private var engineIsBeingPrepared: Bool {
+        if modelPreparationTask != nil { return modelPreparationIsQuickLoad }
+        return quarantinedInferenceGeneration != nil || quarantineReplacementGate.replacementRequired
+            || quarantineRebuildTask != nil || preparedModelActivation != nil
+            || modelPreparationLease.state == .dispatching
+    }
+
+    private func stopEngineDecision(for context: RecordingTranscriptionContext) -> StopEngineDecision {
+        StopEngineDecision.resolve(
+            wasReadyAtStart: context.modelWasReadyAtStart,
+            currentEngineIsReady: currentEngineIsReady,
+            engineIsBeingPrepared: engineIsBeingPrepared
+        )
+    }
+
+    /// Why there is no model, when loading it failed. Telling the user to wait would be false.
+    private var modelFailureReason: String? {
+        if case .failed(let reason) = modelState { return reason }
+        return nil
+    }
+
+    /// The engine a finished recording is decoded with, or nil when there is none. Returns at once
+    /// for a recording that began on a ready engine. `conversationID` is nil for a dictation.
+    private func engineForDelivery(
+        of context: RecordingTranscriptionContext, conversationID: UUID?
+    ) async -> (any TranscriptionEngine)? {
+        if let conversationID {
+            // Checked when a segment's turn in the chain comes, not when it was captured: an
+            // earlier one may have timed out and quarantined the engine meanwhile.
+            guard let session = conversation, session.id == conversationID, !session.engineRetired else { return nil }
+        }
+        guard !context.modelWasReadyAtStart else {
+            // A segment waited behind earlier ones: its engine must still be the healthy, idle,
+            // current one. A quarantined engine is never handed another utterance.
+            guard conversationID != nil else { return context.engine }
+            return activeInference == nil && quarantinedInferenceGeneration == nil
+                && Self.engineID(transcriber) == Self.engineID(context.engine) ? context.engine : nil
+        }
+        _ = await BoundedWait.until(within: Self.engineWaitLimit) { self.stopEngineDecision(for: context) != .wait }
+        return stopEngineDecision(for: context) == .currentEngine ? transcriber : nil
     }
 
     // MARK: - Inference isolation
@@ -2733,6 +3259,8 @@ final class AppCoordinator {
         let descriptor = settings.activeModel
         let replacement = Self.makeEngine(for: descriptor)
         transcriber = replacement
+        // In the same turn as the swap: the new engine is cold until its warm-up has finished.
+        modelState = .loading(nil)
         quarantineRebuildTask = Task { @MainActor [weak self] in
             guard let self else { return }
             await self.warmModel(replacement)
@@ -2774,7 +3302,13 @@ final class AppCoordinator {
     /// whether a retryable copy was saved. The task is often already complete on inference errors.
     /// The pill only has room for a few words, so a saved copy is implied (it is the normal case,
     /// visible in History) and only a failed save gets its own message.
-    private func finishWithSavedRecovery(_ task: Task<UUID?, Never>, message: String) {
+    ///
+    /// `message` is persisted, in English. `shown` is a more precise text for the pill, already
+    /// translated and true only now: why the model did not load. `retrying` keeps the reason it was
+    /// saved with, because `HistoryTimeline` pairs it with its History row by that text.
+    private func finishWithSavedRecovery(_ task: Task<UUID?, Never>, message: String, shown: String? = nil,
+                                         failure: DictationFailure, request: DeliveryRequest,
+                                         keepsRecording: Bool = true, retrying: DictationRecovery? = nil) {
         transcriptionTask = Task { @MainActor [weak self] in
             guard let self else { return }
             defer {
@@ -2787,14 +3321,25 @@ final class AppCoordinator {
                 }
                 return
             }
-            let recovery = await Self.updateRecovery(
-                id, state: .transcriptionFailed, description: message, transcript: nil
-            )
-            guard !Task.isCancelled else { return }
-            if let recovery { self.upsertRecovery(recovery) } else { self.refreshRecoveries() }
-            // `message` is persisted in English (see `DictationRecovery.displayFailureDescription`).
-            self.setState(.error(DictationRecovery.localizedFailureDescription(message)))
-            self.scheduleHide(after: FeedbackTiming.errorHoldSeconds)
+            var saved: DictationRecovery?
+            if keepsRecording {
+                let recovery = await Self.updateRecovery(
+                    id, state: .transcriptionFailed,
+                    description: retrying?.failureDescription ?? message, transcript: nil
+                )
+                guard !Task.isCancelled else { return }
+                saved = recovery
+                if let recovery { self.upsertRecovery(recovery) } else { self.refreshRecoveries() }
+            } else {
+                self.deleteSavedRecovery(task)
+            }
+            self.setState(.error(shown ?? DictationRecovery.localizedFailureDescription(message)))
+            if failure.isWorthRetrying, let saved { self.failedDictation = (saved, request) }
+            self.presentOutcome(for: PillOffer.failureHoldSeconds(
+                isRetryable: self.failedDictation != nil,
+                engineIsFree: self.engineIsFreeForRetry,
+                engineIsBeingPrepared: self.engineIsBeingPrepared
+            ))
         }
     }
 
@@ -2827,8 +3372,9 @@ final class AppCoordinator {
         }
     }
 
-    /// A confirmed normal delivery is the only automatic removal. Interrupted sessions never
-    /// call this, so their initial `.transcriptionFailed` record remains recoverable.
+    /// For a recording with nothing left to recover: its text was delivered, or nothing was said in
+    /// it (a mis-tap, a pause in a conversation, a microphone that sent only zeros). Interrupted
+    /// sessions never call this, so their initial `.transcriptionFailed` record remains recoverable.
     private func deleteSavedRecovery(_ task: Task<UUID?, Never>?) {
         guard let task else { return }
         Task { @MainActor [weak self] in
@@ -2864,8 +3410,9 @@ final class AppCoordinator {
         recoveryLoadGeneration &+= 1
         let generation = recoveryLoadGeneration
         let protected = Set([retryingRecoveryID].compactMap { $0 })
+        let retentionMinutes = settings.data.effectiveRetention.minutes
         Task { @MainActor [weak self] in
-            let listing = await Self.loadRecoveries(protecting: protected)
+            let listing = await Self.loadRecoveries(protecting: protected, historyRetentionMinutes: retentionMinutes)
             guard let self, self.recoveryLoadGeneration == generation else { return }
             self.recoveries = listing.recoveries
             self.recoveryLoadWarning = listing.warning
@@ -2878,16 +3425,20 @@ final class AppCoordinator {
         recoveries.removeAll { $0.id == recovery.id }
         recoveries.insert(recovery, at: 0)
         recoveries.sort { $0.createdAt > $1.createdAt }
-        pruneRecoveriesAfterUpsert(keeping: recovery.id)
+        pruneRecoveries(keeping: recovery.id)
     }
 
     /// Unverified deliveries (Terminal, Electron) add a recording per dictation. Decide from the
     /// in-memory snapshot — it mirrors disk since launch — and delete off-main; rows leave the
     /// snapshot only once their directory is actually gone. The record just written and one being
     /// retried are protected so an action on an old recording never deletes it underneath the user.
-    private func pruneRecoveriesAfterUpsert(keeping id: UUID) {
+    private func pruneRecoveries(keeping id: UUID? = nil) {
         let protected = Set([id, retryingRecoveryID].compactMap { $0 })
-        let prune = DictationRecoveryRetentionPolicy.idsToPrune(recoveries, now: Date(), protecting: protected)
+        let prune = DictationRecoveryRetentionPolicy.idsToPrune(
+            recoveries, now: Date(), protecting: protected,
+            maximumAge: DictationRecoveryRetentionPolicy.maximumAge(
+                historyRetentionMinutes: settings.data.effectiveRetention.minutes)
+        )
         guard !prune.isEmpty else { return }
         Task { @MainActor [weak self] in
             let removed = await Self.deleteRecoveries(prune)
@@ -2910,13 +3461,31 @@ final class AppCoordinator {
         }
     }
 
+    /// Where the text of a saved recording goes.
+    private enum RecoveryDestination {
+        /// History's Retry: Dictari's own window is in front, there is no field to paste into.
+        case clipboard
+        case focusedField(DeliveryRequest)
+    }
+
     func retryRecovery(_ recovery: DictationRecovery) {
-        guard !mediaLibrary.isBusy, recovery.state != .metadataDamaged,
-              retryingRecoveryID == nil,
-              case .idle = state,
-              activeInference == nil,
-              quarantinedInferenceGeneration == nil,
-              case .ready = modelState else { return }
+        retryRecovery(recovery, destination: .clipboard)
+    }
+
+    private func retryRecovery(_ recovery: DictationRecovery, destination: RecoveryDestination) {
+        guard recovery.state != .metadataDamaged else { return }
+        switch RecoveryRetryPolicy.resolve(
+            state: state, mediaIsBusy: mediaLibrary.isBusy,
+            retryIsRunning: retryingRecoveryID != nil, engineIsReady: currentEngineIsReady
+        ) {
+        case .retry: break
+        case .ignore: return
+        case .modelNotReady:
+            setState(.error(modelFailureReason ?? DictationRecovery.localizedFailureDescription("Model still loading")))
+            pill.show()
+            scheduleHide(after: FeedbackTiming.errorHoldSeconds)
+            return
+        }
         let retryStart = ContinuousClock.now
         hideTask?.cancel()
         idleHideTask?.cancel()
@@ -2928,10 +3497,7 @@ final class AppCoordinator {
         pill.show()
         transcriptionTask = Task { @MainActor [weak self] in
             guard let self else { return }
-            defer {
-                self.retryingRecoveryID = nil
-                self.transcriptionTask = nil
-            }
+            defer { self.retryingRecoveryID = nil }
             guard let payload = await Self.loadRecovery(recovery.id) else {
                 self.refreshRecoveries()
                 if !Task.isCancelled {
@@ -2941,12 +3507,24 @@ final class AppCoordinator {
                 return
             }
             guard !Task.isCancelled else { return }
+            if case .focusedField(let request) = destination {
+                // `pendingRecoveryTask` stays empty: Escape gives up this attempt, not a recording
+                // that was already in History.
+                var job = self.redeliveryJob(
+                    request, samples: payload.samples, duration: payload.recovery.durationSeconds,
+                    requestedAt: retryStart, recoveryTask: Task { recovery.id }
+                )
+                job.retriedRecording = payload.recovery
+                await self.deliverTranscription(job)
+                return
+            }
+            defer { self.transcriptionTask = nil }
             let activeInference = self.beginInference()
             let engine = activeInference.engine
             do {
                 let generation = activeInference.generation
                 let output = try await TranscriptionDeadline.run(
-                    for: .seconds(30),
+                    for: engine.inferenceLimit(sampleCount: payload.samples.count),
                     onOperationFinished: { [weak self] in
                         Task { @MainActor [weak self] in
                             self?.inferenceOperationDidFinish(generation)
@@ -2959,12 +3537,19 @@ final class AppCoordinator {
                 }
                 guard !Task.isCancelled, self.finishInference(activeInference) else { return }
                 let confidenceCorrection = self.vocabulary.corrector.correct(output)
-                let trimmed = confidenceCorrection.text
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !trimmed.isEmpty else {
+                // The same text steps as a dictation. The target app is unknown, so its profile's
+                // ending is left out.
+                let trimmed = DictationText.finish(
+                    confidenceCorrection.text, sessionLanguage: payload.recovery.language,
+                    spokenLanguages: self.settings.data.effectiveSpokenLanguages,
+                    spokenCommands: self.settings.data.spokenCommandsEnabled
+                )
+                // Line breaks alone are no transcript: they must not cost the recording.
+                guard DictationText.hasWords(trimmed) else {
+                    // The reason stays the first one: `HistoryTimeline` pairs the History row by it.
                     let updated = await Self.updateRecovery(
                         recovery.id, state: .transcriptionFailed,
-                        description: "No speech detected", transcript: payload.recovery.transcript
+                        description: payload.recovery.failureDescription, transcript: payload.recovery.transcript
                     )
                     guard !Task.isCancelled else { return }
                     if let updated {
@@ -3021,7 +3606,7 @@ final class AppCoordinator {
                 }
                 let updated = await Self.updateRecovery(
                     recovery.id, state: .transcriptionFailed,
-                    description: error.localizedDescription, transcript: payload.recovery.transcript
+                    description: payload.recovery.failureDescription, transcript: payload.recovery.transcript
                 )
                 guard !Task.isCancelled else { return }
                 if let updated {
@@ -3044,16 +3629,21 @@ final class AppCoordinator {
             wordCount: text.split(whereSeparator: \.isWhitespace).count, latencyMs: latency,
             appName: recovery.appName, appBundleID: recovery.appBundleID,
             language: recovery.language, tag: nil, speechLevel: nil,
-            uncertainSpans: uncertainSpans
+            uncertainSpans: uncertainSpans,
+            // "Keep History" counts from now: the recording can be older than the limit, and its
+            // audio is about to go. No purge here for the same reason.
+            storedAt: Date()
         )
         history.add(entry)
     }
 
-    private nonisolated static func loadRecoveries(protecting protected: Set<UUID>) async -> DictationRecoveryListing {
+    private nonisolated static func loadRecoveries(
+        protecting protected: Set<UUID>, historyRetentionMinutes: Int
+    ) async -> DictationRecoveryListing {
         await Task.detached(priority: .utility) {
             do {
                 let recoveries = try DictationRecoveryStore(rootURL: AppPaths.recoveries)
-                    .applyRetention(protecting: protected).remaining
+                    .applyRetention(protecting: protected, historyRetentionMinutes: historyRetentionMinutes).remaining
                 return DictationRecoveryListing(recoveries: recoveries, warning: nil)
             } catch {
                 return DictationRecoveryListing(

@@ -86,31 +86,89 @@ enum VocabularySuggestions {
         return gap == " " || gap == "-"
     }
 
+    /// A spelling the user picks may also have a symbol inside a word ("nod.js", "l'oreal"): the
+    /// corrector matches a spelling's own symbols. The scan does not propose windows across them,
+    /// where they are usually a full stop.
+    private static func isOnePhrase(_ words: [Word], in text: String) -> Bool {
+        zip(words, words.dropFirst()).allSatisfy { pair in
+            let gap = text[pair.0.range.upperBound..<pair.1.range.lowerBound]
+            return gap == " " || (gap.count == 1 && gap.first?.isWhitespace == false)
+        }
+    }
+
+    /// Why a phrase cannot become a "Heard as" alternative. Kept apart from its wording because
+    /// the app says it in the interface language and the MCP server says it in English.
+    enum PhraseIssue: Equatable, Sendable {
+        case empty, tooLong, notOnePhrase, sameAsTerm, alreadyListed, commonWord
+        /// The term's own word plus a common word; the argument is the term.
+        case ordinarySpeech(String)
+        /// Another term already owns the phrase; the argument is that term.
+        case usedBy(String)
+
+        var message: String {
+            switch self {
+            case .empty:
+                String(localized: "Select the word or phrase that was transcribed incorrectly.",
+                       comment: "Vocabulary: hint while picking a misheard phrase")
+            case .tooLong:
+                String(localized: "Choose a shorter phrase (up to 8 words).",
+                       comment: "Vocabulary: misheard phrase is too long")
+            case .notOnePhrase:
+                String(localized: "Select words within one phrase, without surrounding punctuation.",
+                       comment: "Vocabulary: invalid misheard-phrase selection")
+            case .sameAsTerm:
+                String(localized: "This is already the correct spelling.",
+                       comment: "Vocabulary: why a correction could not be learned")
+            case .alreadyListed:
+                String(localized: "Already in Heard as.",
+                       comment: "Vocabulary: phrase is already listed; \"Heard as\" is the name of the alternatives field")
+            case .commonWord:
+                String(localized: "Common words are never replaced automatically.",
+                       comment: "Vocabulary: why a correction could not be learned")
+            case .ordinarySpeech(let term):
+                String(localized: "Too close to normal speech: \(term)'s own word plus a common word.",
+                       comment: "Vocabulary: %@ is the user's vocabulary word")
+            case .usedBy(let other):
+                String(localized: "Already used by \(other).",
+                       comment: "Vocabulary: %@ is another vocabulary word that already owns this phrase")
+            }
+        }
+
+        /// Completes a sentence that starts with the quoted phrase.
+        var agentExplanation: String {
+            switch self {
+            case .empty: "has no letters or digits"
+            case .tooLong: "is too long (at most 8 words)"
+            case .notOnePhrase: "is not one phrase, or has punctuation around it"
+            case .sameAsTerm: "is already the right spelling"
+            case .alreadyListed: "is already an alternative of this word"
+            case .commonWord: "is a common word and would be replaced in correct sentences"
+            case .ordinarySpeech(let term): "is ordinary speech: a word of \(term) plus a common word"
+            case .usedBy(let other): "already belongs to \(other)"
+            }
+        }
+    }
+
     static func validationMessage(for phrase: String, term: VocabularyTerm, knownTerms: [VocabularyTerm]) -> String? {
+        issue(with: phrase, for: term, knownTerms: knownTerms)?.message
+    }
+
+    /// The stricter rule for a phrase nobody typed by hand (an agent's proposal): the same one
+    /// `VocabularyStore.learn` applies.
+    static func refusal(of phrase: String, for term: VocabularyTerm, knownTerms: [VocabularyTerm]) -> PhraseIssue? {
+        CorrectionDiff.isCommon(phrase) ? .commonWord : issue(with: phrase, for: term, knownTerms: knownTerms)
+    }
+
+    static func issue(with phrase: String, for term: VocabularyTerm, knownTerms: [VocabularyTerm]) -> PhraseIssue? {
         let tokens = words(phrase)
-        guard !tokens.isEmpty else {
-            return String(localized: "Select the word or phrase that was transcribed incorrectly.",
-                          comment: "Vocabulary: hint while picking a misheard phrase")
-        }
-        guard phrase.count <= 80, tokens.count <= 8 else {
-            return String(localized: "Choose a shorter phrase (up to 8 words).",
-                          comment: "Vocabulary: misheard phrase is too long")
-        }
-        guard joinable(tokens[...], in: phrase),
+        guard !tokens.isEmpty else { return .empty }
+        guard phrase.count <= 80, tokens.count <= 8 else { return .tooLong }
+        guard isOnePhrase(tokens, in: phrase),
               tokens.first?.range.lowerBound == phrase.startIndex,
-              tokens.last?.range.upperBound == phrase.endIndex else {
-            return String(localized: "Select words within one phrase, without surrounding punctuation.",
-                          comment: "Vocabulary: invalid misheard-phrase selection")
-        }
+              tokens.last?.range.upperBound == phrase.endIndex else { return .notOnePhrase }
         let candidate = key(phrase)
-        if candidate == key(term.text) {
-            return String(localized: "This is already the correct spelling.",
-                          comment: "Vocabulary: why a correction could not be learned")
-        }
-        if term.alternatives.contains(where: { key($0) == candidate }) {
-            return String(localized: "Already in Heard as.",
-                          comment: "Vocabulary: phrase is already listed; \"Heard as\" is the name of the alternatives field")
-        }
+        if candidate == key(term.text) { return .sameAsTerm }
+        if term.alternatives.contains(where: { key($0) == candidate }) { return .alreadyListed }
         // "Claude che" for Claude Code: the term's own word spelled right plus a common word
         // is ordinary speech ("uso Claude che è ottimo"), not a mishearing. Mapping it would
         // rewrite every such sentence.
@@ -118,13 +176,11 @@ enum VocabularySuggestions {
         let phraseWords = candidate.split(separator: " ")
         if phraseWords.count > 1, phraseWords.contains(where: termWords.contains),
            phraseWords.filter({ !termWords.contains($0) }).allSatisfy({ CorrectionDiff.isCommon(String($0)) }) {
-            return String(localized: "Too close to normal speech: \(term.text)'s own word plus a common word.",
-                          comment: "Vocabulary: %@ is the user's vocabulary word")
+            return .ordinarySpeech(term.text)
         }
         for other in knownTerms where other.id != term.id {
             if ([other.text] + other.alternatives).contains(where: { key($0) == candidate }) {
-                return String(localized: "Already used by \(other.text).",
-                              comment: "Vocabulary: %@ is another vocabulary word that already owns this phrase")
+                return .usedBy(other.text)
             }
         }
         return nil
@@ -174,7 +230,8 @@ enum VocabularySuggestions {
     ///
     /// Results are unfiltered by dictionary; see `filtered` for the main-actor lexicon pass.
     static func scan(terms: [VocabularyTerm], in history: [HistoryEntry],
-                     knownTerms: [VocabularyTerm], limit: Int = 12) throws -> [VocabularyScanResult] {
+                     knownTerms: [VocabularyTerm], limit: Int = 12,
+                     historyLimit: Int = VocabularySuggestions.historyLimit) throws -> [VocabularyScanResult] {
         try Task.checkCancellation()
 
         // Subjects first, so their (possibly edited, unsaved) spelling wins over the stored copy
@@ -194,14 +251,15 @@ enum VocabularySuggestions {
         }
         let longestWindow = targets.map(\.windows.upperBound).max() ?? 1
 
-        var soundCache: [String: [Character]] = [:]
-        func sounds(_ compact: String) -> [Character] {
+        var soundCache: [String: PhoneticSimilarity.Sounds] = [:]
+        func sounds(_ compact: String) -> PhoneticSimilarity.Sounds {
             if let cached = soundCache[compact] { return cached }
-            let encoded = PhoneticSimilarity.encode(compact)
+            let encoded = PhoneticSimilarity.Sounds(encoding: compact)
             soundCache[compact] = encoded
             return encoded
         }
-        var verdicts: [VerdictKey: Verdict?] = [:]
+        // Per phrase, only the terms it could be: nearly always none, and then one lookup settles it.
+        var matches: [String: [(target: Int, verdict: Verdict)]] = [:]
         var candidates = [[String: VocabularySuggestion]](repeating: [:], count: competitors.count)
         var visited: Set<UUID> = []
 
@@ -243,20 +301,26 @@ enum VocabularySuggestions {
                     if end > start, !joinable(tokens[end - 1], tokens[end], in: entry.text) { break }
                     normalized.append(tokens[end].normalized)
                     let candidateKey = normalized.joined(separator: " ")
-                    let compact = normalized.joined()
-                    let windowSounds = sounds(compact)
-                    for target in targets where target.windows.contains(normalized.count) {
-                        let verdictKey = VerdictKey(target: target.index, key: candidateKey)
-                        let verdict: Verdict?
-                        if let cached = verdicts[verdictKey] {
-                            verdict = cached
-                        } else {
-                            verdict = evaluate(normalized, compact: compact, sounds: windowSounds,
-                                               against: target, soundsOf: sounds)
-                            verdicts[verdictKey] = verdict
+                    let found: [(target: Int, verdict: Verdict)]
+                    if let cached = matches[candidateKey] {
+                        found = cached
+                    } else if normalized.allSatisfy({ $0.count <= 1 || CorrectionDiff.commonWords.contains($0) }) {
+                        // Articles, prepositions and pronouns alone are grammar, never a mishearing to learn.
+                        found = []
+                        matches[candidateKey] = found
+                    } else {
+                        let compact = normalized.joined()
+                        let windowSounds = sounds(compact)
+                        found = targets.compactMap { target in
+                            guard target.windows.contains(normalized.count),
+                                  let verdict = evaluate(normalized, compact: compact, sounds: windowSounds,
+                                                         against: target, soundsOf: sounds) else { return nil }
+                            return (target.index, verdict)
                         }
-                        guard let verdict else { continue }
-                        spans.append(Span(target: target.index, start: start, count: normalized.count,
+                        matches[candidateKey] = found
+                    }
+                    for (target, verdict) in found {
+                        spans.append(Span(target: target, start: start, count: normalized.count,
                                           key: candidateKey, verdict: verdict))
                     }
                 }
@@ -346,13 +410,12 @@ enum VocabularySuggestions {
         let index: Int
         let words: [String]
         let compact: String
-        let sounds: [Character]
-        let weight: Double
+        let sounds: PhoneticSimilarity.Sounds
         /// The pre-phonetic rule, kept to label a match as `.spelling` and as a tiebreak.
         let spellingThreshold: Int
         let windows: ClosedRange<Int>
         /// Per-word sounds, for the word-by-word check of same-length windows.
-        let wordSounds: [[Character]]
+        let wordSounds: [PhoneticSimilarity.Sounds]
 
         init?(index: Int, term: VocabularyTerm) {
             let words = VocabularySuggestions.words(term.text).map(\.normalized)
@@ -361,11 +424,10 @@ enum VocabularySuggestions {
             self.index = index
             self.words = words
             self.compact = compact
-            self.sounds = PhoneticSimilarity.encode(compact)
-            self.weight = PhoneticSimilarity.weight(sounds)
+            self.sounds = PhoneticSimilarity.Sounds(encoding: compact)
             self.spellingThreshold = min(3, max(1, compact.count / 4))
             self.windows = max(1, words.count - 1)...min(8, words.count + 1)
-            self.wordSounds = words.map(PhoneticSimilarity.encode)
+            self.wordSounds = words.map(PhoneticSimilarity.Sounds.init(encoding:))
         }
     }
 
@@ -374,11 +436,6 @@ enum VocabularySuggestions {
         let letters: Int
         let score: Double
         let match: VocabularySuggestion.Match
-    }
-
-    private struct VerdictKey: Hashable {
-        let target: Int
-        let key: String
     }
 
     private struct Span {
@@ -408,20 +465,17 @@ enum VocabularySuggestions {
         word.count <= 2 || CorrectionDiff.commonWords.contains(word)
     }
 
-    private static func evaluate(_ normalized: [String], compact: String, sounds: [Character],
-                                 against target: Target,
-                                 soundsOf: (String) -> [Character]) -> Verdict? {
-        // Articles, prepositions and pronouns alone are grammar, never a mishearing to learn.
-        if normalized.allSatisfy({ $0.count <= 1 || CorrectionDiff.commonWords.contains($0) }) { return nil }
-
-        let heavier = max(PhoneticSimilarity.weight(sounds), target.weight)
+    private static func evaluate(_ normalized: [String], compact: String,
+                                 sounds: PhoneticSimilarity.Sounds, against target: Target,
+                                 soundsOf: (String) -> PhoneticSimilarity.Sounds) -> Verdict? {
+        let heavier = max(sounds.weight, target.sounds.weight)
         let threshold = soundThreshold(forWeight: heavier)
         // Lower bound: every sound costs at least its weight difference to insert or delete,
         // so a window much longer or shorter than the term cannot pass. Skips the DP.
-        let lengthGap = abs(PhoneticSimilarity.weight(sounds) - target.weight) * 0.8
+        let lengthGap = abs(sounds.weight - target.sounds.weight) * 0.8
         guard heavier > 0, lengthGap / heavier <= threshold else { return nil }
 
-        let sound = PhoneticSimilarity.normalizedDistance(sounds, target.sounds)
+        let sound = PhoneticSimilarity.normalizedDistance(sounds, target.sounds, limit: threshold)
         let sameOnset = PhoneticSimilarity.sameOnset(sounds, target.sounds)
         guard sound <= (sameOnset ? threshold : min(threshold, PhoneticSimilarity.differentOnsetThreshold)) else {
             return nil

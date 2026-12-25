@@ -4,24 +4,70 @@ import XCTest
 final class TranscriptionDeadlineTests: XCTestCase {
 
     func testRecordingUsesAnEngineThatWasReadyAtStart() {
-        XCTAssertTrue(RecordingReadiness.isReady(
-            wasReadyAtStart: true,
-            sameEngineIsReadyAtStop: false
-        ))
+        for (ready, prepared) in [(true, false), (false, true), (false, false)] {
+            XCTAssertEqual(StopEngineDecision.resolve(
+                wasReadyAtStart: true, currentEngineIsReady: ready, engineIsBeingPrepared: prepared
+            ), .recordingEngine)
+        }
     }
 
-    func testRecordingUsesTheSameEngineWhenWarmupFinishesWhileSpeaking() {
-        XCTAssertTrue(RecordingReadiness.isReady(
-            wasReadyAtStart: false,
-            sameEngineIsReadyAtStop: true
-        ))
+    /// Regression: the engine that finishes loading is another instance than the cold one the
+    /// recording began with, so asking for "the same engine" refused every such dictation.
+    func testRecordingUsesTheEngineThatBecameReadyWhileSpeaking() {
+        XCTAssertEqual(StopEngineDecision.resolve(
+            wasReadyAtStart: false, currentEngineIsReady: true, engineIsBeingPrepared: false
+        ), .currentEngine)
     }
 
-    func testRecordingRejectsAnEngineThatNeverBecameReady() {
-        XCTAssertFalse(RecordingReadiness.isReady(
-            wasReadyAtStart: false,
-            sameEngineIsReadyAtStop: false
-        ))
+    func testRecordingWaitsForAnEngineThatIsAboutToBeReady() {
+        XCTAssertEqual(StopEngineDecision.resolve(
+            wasReadyAtStart: false, currentEngineIsReady: false, engineIsBeingPrepared: true
+        ), .wait)
+    }
+
+    func testRecordingFailsAtOnceWhenNoEngineIsComing() {
+        XCTAssertEqual(StopEngineDecision.resolve(
+            wasReadyAtStart: false, currentEngineIsReady: false, engineIsBeingPrepared: false
+        ), .unavailable)
+    }
+
+    /// Regression: quitting raced the dictation against 20 s in a task group, which waits for the
+    /// slower of the two.
+    func testABoundedWaitLeavesAStuckTaskBehind() async {
+        let (gate, open) = AsyncStream<Void>.makeStream()
+        let stuck = Task { for await _ in gate {} }
+
+        // Its own limit first, so that a wait that is not bounded fails instead of hanging.
+        let returned = expectation(description: "the wait gives up")
+        let waiter = Task {
+            let finished = await BoundedWait.finishes(stuck, within: .milliseconds(50))
+            returned.fulfill()
+            return finished
+        }
+        await fulfillment(of: [returned], timeout: 5)
+        XCTAssertFalse(stuck.isCancelled, "Its result may still arrive")
+
+        open.finish()
+        let finished = await waiter.value
+        XCTAssertFalse(finished)
+        let second = await BoundedWait.finishes(stuck, within: .seconds(60))
+        XCTAssertTrue(second)
+    }
+
+    func testABoundedWaitSeesTheStateChangeOrGivesUp() async {
+        var looks = 0
+        let seen = await BoundedWait.until(within: .seconds(60)) { looks += 1; return looks == 3 }
+        XCTAssertTrue(seen)
+        XCTAssertEqual(looks, 3)
+        let never = await BoundedWait.until(within: .milliseconds(60)) { false }
+        XCTAssertFalse(never)
+    }
+
+    func testACancelledWaitEndsAtOnce() async {
+        let waiter = Task { await BoundedWait.until(within: .seconds(3_600)) { false } }
+        waiter.cancel()
+        let result = await waiter.value
+        XCTAssertFalse(result)
     }
 
     func testSuccessfulOperationReportsLifecycleExactlyOnce() async throws {

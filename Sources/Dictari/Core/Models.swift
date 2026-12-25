@@ -76,6 +76,9 @@ enum ModelPreparationPurpose: Equatable, Sendable {
 /// A model can finish warming while a recording is still using the current engine. Swapping the
 /// coordinator's engine at that point makes the stop-time readiness check reject otherwise valid
 /// audio. Keep the decision value-only so it stays testable without the coordinator.
+///
+/// Only a ready engine is protected that way. A recording that began while the model was still
+/// loading has nothing to lose, and waiting for it to end would leave it without any engine.
 enum PreparedModelActivationPolicy: Equatable, Sendable {
     case activateNow
     case deferUntilIdle
@@ -84,9 +87,10 @@ enum PreparedModelActivationPolicy: Equatable, Sendable {
         dictationState: DictationState,
         mediaIsBusy: Bool,
         hasActiveInference: Bool,
-        hasQuarantinedInference: Bool
+        hasQuarantinedInference: Bool,
+        currentEngineIsReady: Bool
     ) -> Self {
-        guard !dictationState.isActive,
+        guard !dictationState.isActive || !currentEngineIsReady,
               !mediaIsBusy,
               !hasActiveInference,
               !hasQuarantinedInference
@@ -118,14 +122,16 @@ struct PreparedModelActivationLifecycle: Equatable, Sendable {
         dictationState: DictationState,
         mediaIsBusy: Bool,
         hasActiveInference: Bool,
-        hasQuarantinedInference: Bool
+        hasQuarantinedInference: Bool,
+        currentEngineIsReady: Bool
     ) -> Decision {
         guard hasPending,
               PreparedModelActivationPolicy.resolve(
                 dictationState: dictationState,
                 mediaIsBusy: mediaIsBusy,
                 hasActiveInference: hasActiveInference,
-                hasQuarantinedInference: hasQuarantinedInference
+                hasQuarantinedInference: hasQuarantinedInference,
+                currentEngineIsReady: currentEngineIsReady
               ) == .activateNow
         else { return .wait }
 
@@ -409,7 +415,7 @@ struct ModelDownloadFailure: Equatable, Sendable {
         }
         if containsAny(text, [
             "corrupt", "checksum mismatch", "failed its integrity check", "incomplete model",
-            "model download is incomplete", "wrong size", "unsafe symbolic link",
+            "model download is incomplete", "wrong size", "unsafe symbolic link", "unreviewed file",
             "invalid model", "coremldata",
             "could not load model", "cannot load model", "failed to load model",
         ]) {
@@ -456,6 +462,23 @@ struct ModelDownloadFailure: Equatable, Sendable {
 
     private static func containsAny(_ text: String, _ needles: [String]) -> Bool {
         needles.contains(where: text.contains)
+    }
+}
+
+/// What a paste check that answers late may still change on the pill. The brief "pasted" pill can
+/// be gone by then, window included: only a paste that failed is worth opening it again, and
+/// anything newer (another dictation) wins.
+enum LateVerificationPresentation: Equatable, Sendable {
+    case ignore
+    case update
+    case reopen
+
+    static func resolve(state: DictationState, refined: DictationState.SuccessKind) -> Self {
+        switch state {
+        case .success(.pastedUnverified): return refined == .copiedToClipboard ? .reopen : .update
+        case .idle where refined == .copiedToClipboard: return .reopen
+        default: return .ignore
+        }
     }
 }
 
@@ -629,12 +652,55 @@ enum ToggleHotkeyAction: Equatable, Sendable {
     case stop
     case ignore
 
-    static func resolve(for state: DictationState) -> ToggleHotkeyAction {
+    /// A press this soon after silence ended the recording was meant to stop it. Taken as a start
+    /// it would open the microphone again, and nothing closes that until someone speaks.
+    static let lateStopWindow: Duration = .milliseconds(600)
+
+    static func resolve(for state: DictationState, sinceAutoStop: Duration? = nil) -> ToggleHotkeyAction {
         switch state {
         case .listening: return .stop
         case .transcribing: return .ignore
-        default: return .start
+        default: return sinceAutoStop.map { $0 < lateStopWindow } == true ? .ignore : .start
         }
+    }
+}
+
+/// Whether a request to dictate starts now.
+enum DictationStartPolicy: Equatable, Sendable {
+    case start
+    case ignore
+    /// Say why nothing happens: an explicit correction needs the text model, which is taken.
+    case refuseRevision
+
+    /// The pill's own preview is not asked about: a new dictation supersedes it. A revision open
+    /// in Settings or History keeps running next to an ordinary dictation.
+    static func resolve(
+        state: DictationState,
+        mediaIsBusy: Bool,
+        conversationActive: Bool,
+        revise: Bool,
+        editorRevisionIsRunning: Bool
+    ) -> Self {
+        guard !state.isActive, !mediaIsBusy, !conversationActive else { return .ignore }
+        return revise && editorRevisionIsRunning ? .refuseRevision : .start
+    }
+}
+
+/// Whether the Retry of a saved recording runs now. The pill still showing the previous outcome
+/// is no reason to refuse it.
+enum RecoveryRetryPolicy: Equatable, Sendable {
+    case retry
+    case ignore
+    case modelNotReady
+
+    static func resolve(
+        state: DictationState,
+        mediaIsBusy: Bool,
+        retryIsRunning: Bool,
+        engineIsReady: Bool
+    ) -> Self {
+        guard !state.isActive, !mediaIsBusy, !retryIsRunning else { return .ignore }
+        return engineIsReady ? .retry : .modelNotReady
     }
 }
 
@@ -697,17 +763,22 @@ enum TranscriptPillPolicy {
         case resume
     }
 
-    /// Hovering the clipboard pill pauses its auto-hide so its controls stay reachable. The
+    /// Hovering a pill with something to click pauses its auto-hide so it stays reachable. The
     /// Improve card owns its own lifetime (it cancels the hide), so hover never re-arms it.
+    /// - Parameter pointerWasAlreadyThere: the pointer that clicked ✕ or ✓ is still resting where the
+    ///   button was. Nobody is reaching for Undo yet, and the user may be typing again: a pause would
+    ///   keep the pill, and the audio behind it, until the mouse next moves.
     static func hoverAction(
-        isCopiedState: Bool,
+        hasControls: Bool,
         writingVisible: Bool,
         pointerInside: Bool,
-        pausedByHover: Bool
+        pausedByHover: Bool,
+        pointerWasAlreadyThere: Bool = false
     ) -> HoverAction {
-        guard isCopiedState, !writingVisible else { return .none }
-        if pointerInside { return pausedByHover ? .none : .pause }
-        return pausedByHover ? .resume : .none
+        guard !writingVisible else { return .none }
+        // Also when the controls have gone meanwhile: a pause must always find its end.
+        guard pointerInside else { return pausedByHover ? .resume : .none }
+        return !hasControls || pausedByHover || pointerWasAlreadyThere ? .none : .pause
     }
 }
 
@@ -752,11 +823,17 @@ enum AccidentalSession {
     static let quietTapSeconds: Double = 1.5
 
     /// Checked before transcription, from the capture's own measurements.
+    /// - Parameter minimumSamples: what the engine needs to accept a capture at all. A shorter one
+    ///   fails every time, so keeping it would leave a recording no Retry can ever use.
+    /// - Parameter inputDelivered: false when a Bluetooth microphone was still asleep at the stop.
+    ///   Somebody may well have spoken into it, so that silence is reported.
     static func isAccidental(duration: Double, peak: Float, speechLevel: Float,
-                             minimumSpeechLevel: Float) -> Bool {
+                             minimumSpeechLevel: Float,
+                             sampleCount: Int = .max, minimumSamples: Int = 0,
+                             inputDelivered: Bool = true) -> Bool {
         if duration < misTapSeconds { return true }
-        guard duration < quietTapSeconds else { return false }
-        return peak < silencePeak || speechLevel < minimumSpeechLevel
+        guard duration < quietTapSeconds, inputDelivered else { return false }
+        return peak < silencePeak || speechLevel < minimumSpeechLevel || sampleCount < minimumSamples
     }
 
     /// Checked after transcription: a short session the model heard nothing in.
@@ -965,8 +1042,10 @@ enum PillPresentationPolicy {
     /// it would sit over the window the user is working in and carries no news. Recording,
     /// transcription, success and error feedback always present — the status-level panel sits
     /// above Settings, and hiding it made a dictation started from Settings look dead.
-    static func suppressedBySettings(settingsForeground: Bool, state: DictationState) -> Bool {
-        guard settingsForeground else { return false }
+    /// A cancelled dictation counts as rest, unless its Undo is still on the pill.
+    static func suppressedBySettings(settingsForeground: Bool, state: DictationState,
+                                     offerVisible: Bool = false) -> Bool {
+        guard settingsForeground, !offerVisible else { return false }
         switch state {
         case .idle, .cancelled: return true
         case .listening, .transcribing, .success, .error: return false
@@ -1008,6 +1087,12 @@ struct Shortcut: Codable, Equatable, Sendable {
         keyCode: 49 /* space */,
         modifiers: NSEvent.ModifierFlags([.shift, .option]).rawValue
     )
+    /// Suggested when Paste Last Dictation is turned on: Paste, plus Control. Asked of the layout,
+    /// because the key that means "V" is not in the same place on all of them.
+    static var defaultPasteLast: Shortcut {
+        Shortcut(keyCode: UInt16(KeyboardLayout.pasteKeyCode()),
+                 modifiers: NSEvent.ModifierFlags([.control, .command]).rawValue)
+    }
 
     /// A swallowed global keyDown must not reserve an ordinary typing key without a modifier.
     /// Validate at the registration boundary: persisted or imported settings are untrusted
@@ -1049,13 +1134,29 @@ struct Shortcut: Codable, Equatable, Sendable {
         return s
     }
 
-    static func keyName(for keyCode: UInt16) -> String {
+    /// Key codes are positions, so the name comes from the keyboard layout in use: code 6 is
+    /// "Z" on a US keyboard and "Y" on a German one. The table below covers what a layout does
+    /// not name, and US letters when there is no layout to ask (off the main thread).
+    static func keyName(
+        for keyCode: UInt16,
+        layoutLabel: (UInt16) -> String? = { KeyboardLayout.label(for: $0) }
+    ) -> String {
         switch keyCode {
         case 49: return String(localized: "key.space", defaultValue: "Space", comment: "Name of the space bar on a shortcut keycap; use the name printed on Mac keyboards")
         case 53: return "esc"
         case 36: return "↩"
         case 51: return "⌫"
         case 48: return "⇥"
+        case 123: return "←"; case 124: return "→"; case 125: return "↓"; case 126: return "↑"
+        case 122: return "F1"; case 120: return "F2"; case 99: return "F3"; case 118: return "F4"
+        case 96: return "F5"; case 97: return "F6"; case 98: return "F7"; case 100: return "F8"
+        case 101: return "F9"; case 109: return "F10"; case 103: return "F11"; case 111: return "F12"
+        case 105: return "F13"; case 107: return "F14"; case 113: return "F15"; case 106: return "F16"
+        case 64: return "F17"; case 79: return "F18"; case 80: return "F19"; case 90: return "F20"
+        default: break
+        }
+        if let label = layoutLabel(keyCode) { return label }
+        switch keyCode {
         case 0: return "A"; case 1: return "S"; case 2: return "D"; case 3: return "F"
         case 4: return "H"; case 5: return "G"; case 6: return "Z"; case 7: return "X"
         case 8: return "C"; case 9: return "V"; case 11: return "B"; case 12: return "Q"
@@ -1071,14 +1172,16 @@ struct Shortcut: Codable, Equatable, Sendable {
 // MARK: - Curated transcription models
 
 /// Which on-device backend runs a given model.
-/// Parakeet goes through FluidAudio; everything else through WhisperKit.
+/// Parakeet and Cohere go through FluidAudio; everything else through WhisperKit.
 enum ModelBackend: String, Codable, Sendable {
     case whisperKit
     case parakeet
+    case cohere
 }
 
 /// A selectable transcription model. `whisperKitName` maps to a WhisperKit model identifier
-/// for `.whisperKit` models, and to a descriptive variant id for `.parakeet` ones.
+/// for `.whisperKit` models, and to a descriptive variant id for the others. For every model it
+/// is the key of its entry in ModelIntegrityManifest.json.
 struct ModelDescriptor: Identifiable, Equatable, Sendable {
     let id: String              // stable id == settings.activeModelID
     let displayName: String
@@ -1094,15 +1197,20 @@ struct ModelDescriptor: Identifiable, Equatable, Sendable {
     /// backend capability so Settings never promises live UI that the active engine cannot run.
     var supportsLiveTranscriptPreview: Bool { backend == .parakeet }
 
-    /// Which Parakeet weights a `.parakeet` model loads; nil for WhisperKit models.
+    /// The dictation languages this model cannot transcribe. Settings warns whoever speaks one of
+    /// them; nothing switches model on its own.
+    var missingLanguages: Set<String> { backend == .cohere ? ["ru", "uk"] : [] }
+
+    /// Which Parakeet weights a `.parakeet` model loads; nil for the other models.
     var parakeetVariant: ParakeetVariant? {
         backend == .parakeet ? ParakeetVariant(rawValue: id) : nil
     }
 
-    /// Four choices, named for what the user wants rather than for the model that provides
+    /// Five choices, named for what the user wants rather than for the model that provides
     /// it. Six near-identical Whisper sizes asked people to research an answer they have no
     /// way to research; these cover the real cases — the good default, the slightly more
-    /// accurate one, the one for weak hardware, and the one for languages outside Europe.
+    /// accurate one, the most accurate one, the one for weak hardware, and the one for languages
+    /// outside Europe.
     ///
     /// Order is the recommendation. Whisper Turbo is last on purpose (17 Oct 2026): on Italian
     /// it is no more accurate than Parakeet (Open ASR multilingual 4.69 vs 4.81), it is several
@@ -1132,6 +1240,18 @@ struct ModelDescriptor: Identifiable, Equatable, Sendable {
                         note: String(localized: "Parakeet Ultra · 25 European languages · slightly more accurate, larger download",
                                      comment: "Model note; keep the model name Parakeet Ultra"),
                         isDefault: false, backend: .parakeet),
+        // Optional: Cohere Transcribe 2.0 Nano. On 244 clips (25 Dec 2026, mostly synthetic
+        // voices) 31% fewer word errors than v3 and 27% fewer than Ultra; Italian full of
+        // English terms went from 22.7% to 14.5%. English alone is level with v3. It takes 211 ms
+        // where v3 takes 94, has no live preview and knows no Russian or Ukrainian, which is why
+        // it is not the default (docs/research/2026-12-25-model-benchmark.md).
+        ModelDescriptor(id: "cohere-nano",
+                        displayName: String(localized: "Most accurate", comment: "Model name: the most accurate and slower alternative to the default model"),
+                        whisperKitName: ModelFiles.cohereManifestModelID,
+                        approxSizeMB: 454, speed: 4, accuracy: 5,
+                        note: String(localized: "Cohere Nano · fewest errors, even with English terms in other languages · slower, especially on long dictations · no Russian or Ukrainian",
+                                     comment: "Model note; keep the model name Cohere Nano"),
+                        isDefault: false, backend: .cohere),
         ModelDescriptor(id: "base",
                         displayName: String(localized: "Light", comment: "Model name: the small, lightweight model"),
                         whisperKitName: "openai_whisper-base",
@@ -1200,6 +1320,9 @@ struct HistoryEntry: Codable, Identifiable, Equatable, Sendable {
     /// `UncertainSpan`). nil = no confidence information (older entries, unscored engines);
     /// empty = scored, and every word was confident. Optional so old history.json decodes.
     var uncertainSpans: [UncertainSpan]? = nil
+    /// When the text was written, if later than `date`: a recovered recording keeps the date it was
+    /// spoken, and retention would otherwise delete it the moment it is saved.
+    var storedAt: Date? = nil
 
     /// "revised" records a successful post-processing action, not a failed dictation.
     var isFailure: Bool { tag != nil && tag != "revised" }
@@ -1312,6 +1435,9 @@ struct SettingsData: Codable, Equatable, Sendable {
             }
         }
     }
+    /// Paste Last Dictation. nil, also in settings written before it existed, means off: the menu
+    /// item works without it. Collisions are resolved in `PasteLastPolicy.effectiveShortcut`.
+    var pasteLastShortcut: Shortcut?
 
     // Sound / capture
     var soundCues = true
@@ -1470,10 +1596,10 @@ struct DictationPreferences: Equatable, Sendable {
 
     func format(_ text: String) -> String {
         guard text.contains(where: { !$0.isWhitespace }) else { return text }
-        var result = text
-        if capitalize, let first = result.firstIndex(where: { !$0.isWhitespace }) {
-            result.replaceSubrange(first...first, with: String(result[first]).uppercased())
-        }
+        let result = capitalize ? SentenceCase.capitalizingFirst(text) : text
+        // A dictation that ends in a spoken line break starts the next one on a clean line: the
+        // separating space would indent it.
+        if suffix == " ", result.last?.isNewline == true { return result }
         return result + suffix
     }
 }

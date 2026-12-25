@@ -34,7 +34,7 @@ struct HistoryTableView: NSViewRepresentable {
         scroll.borderType = .noBorder
         let table = NSTableView()
         table.headerView = nil
-        table.rowHeight = 86
+        table.rowHeight = 78
         table.intercellSpacing = .zero
         table.backgroundColor = NSColor(Mono.card)
         table.selectionHighlightStyle = .none
@@ -211,16 +211,35 @@ private final class HistoryNativeCell: NSTableCellView {
         let hasRecovery = item?.recovery != nil
         recoveryBackground.frame = bounds.insetBy(dx: 8, dy: 4)
         let leading: CGFloat = hasRecovery ? 20 : 16
-        let textWidth = max(40, bounds.width - leading - 218)
-        preview.frame = NSRect(x: leading, y: 13, width: textWidth, height: 34)
-        metadata.frame = NSRect(x: leading, y: 52, width: textWidth, height: 16)
-        for (offset, button) in [delete, retry, copy, correct, revise, read].enumerated() {
-            button.frame = NSRect(x: bounds.width - 44 - CGFloat(offset) * 32,
-                                  y: (bounds.height - 28) / 2, width: 28, height: 28)
+        // The actions share the line of the date, so the text has the whole width: beside it they
+        // took a third of the row and most dictations were cut after a few words.
+        let textWidth = max(40, bounds.width - leading * 2)
+        // One line sits next to its details instead of leaving an empty line between them.
+        let isOneLine = preview.attributedStringValue.size().width <= textWidth - 4
+        preview.frame = NSRect(x: leading, y: isOneLine ? 20 : 10, width: textWidth, height: isOneLine ? 18 : 34)
+        var trailing = bounds.width - leading + 6
+        for button in [delete, retry, copy, correct, revise, read] where !button.isHidden {
+            trailing -= 28
+            button.frame = NSRect(x: trailing, y: 45, width: 28, height: 26)
+            // A little distance keeps Delete from being hit instead of its neighbour.
+            trailing -= button === delete ? 10 : 2
         }
+        metadata.frame = NSRect(x: leading, y: 50, width: max(40, trailing - leading - 4), height: 16)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    /// The same actions with their names, where Mac users look for them.
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let menu = NSMenu()
+        for button in [copy, read, revise, correct, retry, delete] where !button.isHidden {
+            if button === delete, !menu.items.isEmpty { menu.addItem(.separator()) }
+            let entry = NSMenuItem(title: button.accessibilityLabel() ?? "", action: button.action, keyEquivalent: "")
+            entry.target = self
+            menu.addItem(entry)
+        }
+        return menu
+    }
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)

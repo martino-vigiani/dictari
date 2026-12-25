@@ -12319,6 +12319,100 @@
         }
       }
     },
+    "Cohere Nano · fewest errors, even with English terms in other languages · slower, especially on long dictations · no Russian or Ukrainian" : {
+      "comment" : "Model note; keep the model name Cohere Nano",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cohere Nano · die wenigsten Fehler, auch bei englischen Begriffen in anderen Sprachen · langsamer, vor allem bei langen Diktaten · kein Russisch oder Ukrainisch"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cohere Nano · menos errores que ninguno, también con términos ingleses en otros idiomas · más lento, sobre todo en dictados largos · sin ruso ni ucraniano"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cohere Nano · le moins d’erreurs, même avec des termes anglais dans d’autres langues · plus lent, surtout pour les longues dictées · ni russe ni ukrainien"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cohere Nano · meno errori di tutti, anche con termini inglesi in altre lingue · più lento, soprattutto nelle dettature lunghe · niente russo né ucraino"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cohere Nano · menos erros que todos, mesmo com termos em inglês em outros idiomas · mais lento, sobretudo em ditados longos · sem russo nem ucraniano"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cohere Nano · меньше всего ошибок, даже с английскими терминами в речи на других языках · медленнее, особенно при длинной диктовке · без русского и украинского"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cohere Nano · найменше помилок, навіть з англійськими термінами в мовленні іншими мовами · повільніша, особливо під час довгої диктовки · без російської та української"
+          }
+        }
+      }
+    },
+    "cohere, cohere nano, nano, transcribe, il più preciso, massima precisione, meno errori, qualità, most accurate, modello, termini inglesi" : {
+      "comment" : "Hidden search synonyms, comma-separated (text before ; ranks higher). Use words people type in your language.",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cohere, cohere nano, nano, transcribe, am genauesten, höchste Genauigkeit, weniger Fehler, Qualität, most accurate, Modell, englische Begriffe"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cohere, cohere nano, nano, transcribe, el más preciso, máxima precisión, menos errores, calidad, most accurate, modelo, términos ingleses"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cohere, cohere nano, nano, transcribe, le plus précis, précision maximale, moins d’erreurs, qualité, most accurate, modèle, termes anglais"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cohere, cohere nano, nano, transcribe, il più preciso, massima precisione, meno errori, qualità, most accurate, modello, termini inglesi"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cohere, cohere nano, nano, transcribe, o mais preciso, máxima precisão, menos erros, qualidade, most accurate, modelo, termos em inglês"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cohere, cohere nano, nano, transcribe, самая точная, максимальная точность, меньше ошибок, качество, most accurate, модель, английские термины"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cohere, cohere nano, nano, transcribe, найточніша, максимальна точність, менше помилок, якість, most accurate, модель, англійські терміни"
+          }
+        }
+      }
+    },
     "Collapse transcript" : {
       "localizations" : {
         "de" : {
@@ -27547,6 +27641,53 @@
         }
       }
     },
+    "Most accurate" : {
+      "comment" : "Model name: the most accurate and slower alternative to the default model",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Am genauesten"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El más preciso"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le plus précis"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il più preciso"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O mais preciso"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Самая точная"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Найточніша"
+          }
+        }
+      }
+    },
     "Most Used App" : {
       "localizations" : {
         "de" : {
@@ -38337,52 +38478,6 @@
         }
       }
     },
-    "Shortcuts work in every app and need Accessibility access. Avoid combinations macOS or another app already uses." : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Kurzbefehle funktionieren in jeder App und brauchen Zugriff auf Bedienungshilfen. Vermeide Kombinationen, die macOS oder eine andere App schon nutzt."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Los atajos funcionan en todas las apps y necesitan acceso de Accesibilidad. Evita combinaciones que ya use macOS u otra app."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Les raccourcis fonctionnent dans toutes les apps et nécessitent l’accès à l’Accessibilité. Évitez les combinaisons déjà utilisées par macOS ou une autre app."
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Le scorciatoie funzionano in tutte le app e richiedono l’accesso ad Accessibilità. Evita combinazioni già usate da macOS o da un’altra app."
-          }
-        },
-        "pt" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Os atalhos funcionam em todos os apps e precisam de acesso de Acessibilidade. Evite combinações que o macOS ou outro app já usem."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Сочетания клавиш работают во всех приложениях и требуют разрешения «Универсальный доступ». Не используйте сочетания, которые уже заняты macOS или другим приложением."
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Скорочення працюють у будь-якій програмі й потребують доступу до функцій «Доступність». Уникайте поєднань, які вже використовує macOS чи інша програма."
-          }
-        }
-      }
-    },
     "Show Dictari controls" : {
       "localizations" : {
         "de" : {
@@ -42231,6 +42326,52 @@
         }
       }
     },
+    "This model cannot transcribe Russian or Ukrainian. To dictate in either, use another model." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieses Modell kann weder Russisch noch Ukrainisch transkribieren. Wenn du in einer dieser Sprachen diktieren willst, nimm ein anderes Modell."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este modelo no transcribe ni ruso ni ucraniano. Para dictar en uno de esos idiomas, usa otro modelo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ce modèle ne transcrit ni le russe ni l’ukrainien. Pour dicter dans l’une de ces langues, utilisez un autre modèle."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questo modello non trascrive né il russo né l’ucraino. Per dettare in una di queste lingue usa un altro modello."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este modelo não transcreve russo nem ucraniano. Para ditar em um desses idiomas, use outro modelo."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Эта модель не распознаёт ни русский, ни украинский. Чтобы диктовать на одном из этих языков, выберите другую модель."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ця модель не розпізнає ні російської, ні української. Щоб диктувати однією з цих мов, виберіть іншу модель."
+          }
+        }
+      }
+    },
     "This passage exceeds Apple's context window. Select a shorter passage; your original is unchanged." : {
       "comment" : "Writing error",
       "localizations" : {
@@ -42646,98 +42787,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Цей словник потребує новішої версії Dictari. Жодного слова не імпортовано."
-          }
-        }
-      }
-    },
-    "Throws away the recording without writing anything" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Verwirft die Aufnahme, ohne etwas zu schreiben"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Descarta la grabación sin escribir nada"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Supprime l’enregistrement sans rien écrire"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Scarta la registrazione senza scrivere nulla"
-          }
-        },
-        "pt" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Descarta a gravação sem escrever nada"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Удаляет запись, ничего не вставляя"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Відкидає запис, нічого не вставляючи"
-          }
-        }
-      }
-    },
-    "Throws away the recording without writing anything." : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Verwirft die Aufnahme, ohne etwas zu schreiben."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Descarta la grabación sin escribir nada."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Supprime l’enregistrement sans rien écrire."
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Scarta la registrazione senza scrivere nulla."
-          }
-        },
-        "pt" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Descarta a gravação sem escrever nada."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Удаляет запись, ничего не вставляя."
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Відкидає запис, нічого не вставляючи."
           }
         }
       }
@@ -53951,6 +54000,663 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "⌘↩, щоб зберегти"
+          }
+        }
+      }
+    },
+    "Only part of the file was read" : {
+      "comment" : "Media transcript status",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nur ein Teil der Datei wurde gelesen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Solo se leyó una parte del archivo"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seule une partie du fichier a été lue"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Letta solo una parte del file"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apenas parte do arquivo foi lida"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Прочитана только часть файла"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Прочитано лише частину файлу"
+          }
+        }
+      }
+    },
+    "Only part of this file was read. Import it again for the full transcript." : {
+      "comment" : "Files & Meetings: importing the file was interrupted before it was read to the end",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nur ein Teil dieser Datei wurde gelesen. Importiere sie erneut, um das vollständige Transkript zu erhalten."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Solo se leyó una parte de este archivo. Hay que importarlo de nuevo para obtener la transcripción completa."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seule une partie de ce fichier a été lue. Il faut l’importer à nouveau pour obtenir la transcription complète."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "È stata letta solo una parte di questo file. Per la trascrizione completa va importato di nuovo."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apenas parte deste arquivo foi lida. É preciso importá-lo novamente para obter a transcrição completa."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Прочитана только часть этого файла. Для полной расшифровки его нужно импортировать ещё раз."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Прочитано лише частину цього файлу. Для повної розшифровки його потрібно імпортувати ще раз."
+          }
+        }
+      }
+    },
+    "Not listening: another app may be using the local address. Dictari keeps trying." : {
+      "comment" : "Settings > AI Agents: the local MCP port could not be opened",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inaktiv: Möglicherweise verwendet eine andere App die lokale Adresse. Dictari versucht es weiter."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No está escuchando: puede que otra app esté usando la dirección local. Dictari sigue intentándolo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inactif : une autre app utilise peut-être l’adresse locale. Dictari continue d’essayer."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Non in ascolto: forse un’altra app sta usando l’indirizzo locale. Dictari continua a provare."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não está ouvindo: talvez outro app esteja usando o endereço local. O Dictari continua tentando."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не прослушивается: возможно, локальный адрес занят другим приложением. Dictari продолжает попытки."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не слухає: можливо, локальну адресу використовує інша програма. Dictari продовжує спроби."
+          }
+        }
+      }
+    },
+    "In System Settings it is called “System & App Protection Override”." : {
+      "comment" : "Permission: the quoted text is the exact name of the pane in System Settings, macOS 27.3 and later",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In den Systemeinstellungen heißt das „Umgehen von Schutzfunktionen für System und Apps“."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En Ajustes del Sistema se llama «Anulación de las protecciones del sistema y las apps»."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dans Réglages Système, cela s’appelle « Ignorer les protections du système et des apps »."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In Impostazioni di Sistema si chiama «Ignora protezioni di sistema e app»."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nos Ajustes do Sistema chama-se “Ignorar Proteção do Sistema e dos Apps”."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "В Системных настройках это называется «Обход защиты системы и приложений»."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "У Системних параметрах це називається «Обхід захисту системи та програм»."
+          }
+        }
+      }
+    },
+    "Shortcuts work in every app. Avoid combinations macOS or another app already uses." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kurzbefehle funktionieren in jeder App. Vermeide Kombinationen, die macOS oder eine andere App schon nutzt."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los atajos funcionan en todas las apps. Evita combinaciones que ya use macOS u otra app."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les raccourcis fonctionnent dans toutes les apps. Évitez les combinaisons déjà utilisées par macOS ou une autre app."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le scorciatoie funzionano in tutte le app. Evita combinazioni già usate da macOS o da un’altra app."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Os atalhos funcionam em todos os apps. Evite combinações que o macOS ou outro app já usem."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сочетания клавиш работают во всех приложениях. Не используйте сочетания, которые уже заняты macOS или другим приложением."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Скорочення працюють у будь-якій програмі. Уникайте поєднань, які вже використовує macOS чи інша програма."
+          }
+        }
+      }
+    },
+    "This is also an ordinary word. Approving it changes it everywhere you say it." : {
+      "comment" : "Agent proposal: warning under an alternative that a spelling dictionary knows",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Das ist auch ein gewöhnliches Wort. Wenn du zustimmst, wird es überall ersetzt, wo du es sagst."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "También es una palabra corriente. Si la apruebas, cambia siempre que la digas."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "C’est aussi un mot courant. Si vous l’acceptez, il sera remplacé partout où vous le dites."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "È anche una parola comune. Se la approvi, cambia ovunque la dici."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Também é uma palavra comum. Se a aprovar, muda sempre que a disser."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Это ещё и обычное слово. После одобрения оно будет заменяться везде, где вы его говорите."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Це також звичайне слово. Після схвалення воно змінюватиметься всюди, де ви його кажете."
+          }
+        }
+      }
+    },
+    "Discarded" : {
+      "comment" : "Pill, next to Undo: the dictation was cancelled and its recording thrown away. One line, at most about 64 pt in German at 11 pt medium",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verworfen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Descartado"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Supprimée"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scartata"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Descartado"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Удалена"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Відкинуто"
+          }
+        }
+      }
+    },
+    "Throws away the recording. The pill offers Undo if it was longer than 5 seconds." : {
+      "comment" : "Settings row description and search result for Cancel Dictation; Undo is the button on the pill",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verwirft die Aufnahme. War sie länger als 5 Sekunden, bietet die Pille „Widerrufen“ an."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Descarta la grabación. Si duraba más de 5 segundos, la píldora ofrece Deshacer."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Supprime l’enregistrement. S’il durait plus de 5 secondes, la pastille propose Annuler."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scarta la registrazione. Se durava più di 5 secondi, la pillola propone Annulla."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Descarta a gravação. Se ela tinha mais de 5 segundos, a pílula oferece Desfazer."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Удаляет запись. Если она длилась больше 5 секунд, индикатор предложит «Отменить»."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Відкидає запис. Якщо він тривав понад 5 секунд, індикатор запропонує «Скасувати»."
+          }
+        }
+      }
+    },
+    "Paste Last Dictation" : {
+      "comment" : "Menu bar item, and the name of its shortcut in Settings",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Letztes Diktat einfügen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pegar último dictado"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Coller la dernière dictée"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Incolla ultima dettatura"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Colar último ditado"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вставить последнюю диктовку"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вставити останнє диктування"
+          }
+        }
+      }
+    },
+    "Pastes your last dictation again where your cursor is." : {
+      "comment" : "Settings row description and search result",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fügt dein letztes Diktat noch einmal an der Cursorposition ein."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vuelve a pegar tu último dictado donde está el cursor."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Colle à nouveau votre dernière dictée à l’emplacement du curseur."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Incolla di nuovo l’ultima dettatura dove si trova il cursore."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cola de novo seu último ditado onde está o cursor."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ещё раз вставляет последнюю диктовку туда, где стоит курсор."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ще раз вставляє останнє диктування туди, де стоїть курсор."
+          }
+        }
+      }
+    },
+    "Turn off the Paste Last Dictation shortcut" : {
+      "comment" : "Tooltip and VoiceOver label of the button that turns the shortcut off",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kurzbefehl „Letztes Diktat einfügen“ ausschalten"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Desactivar el atajo Pegar último dictado"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Désactiver le raccourci Coller la dernière dictée"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Disattiva la scorciatoia Incolla ultima dettatura"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Desativar o atalho Colar último ditado"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Выключить сочетание клавиш «Вставить последнюю диктовку»"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вимкнути скорочення «Вставити останнє диктування»"
+          }
+        }
+      }
+    },
+    "Paste Last Dictation is inactive: its shortcut is already used by another action. Record a different one." : {
+      "comment" : "Settings notice under the shortcuts",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "„Letztes Diktat einfügen“ ist inaktiv: Der Kurzbefehl ist bereits belegt. Nimm einen anderen auf."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pegar último dictado está inactivo: otra acción ya usa su atajo. Graba uno diferente."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Coller la dernière dictée est inactif : son raccourci est déjà utilisé par une autre action. Enregistrez-en un autre."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Incolla ultima dettatura non attiva: la sua scorciatoia è già usata da un’altra azione. Registrane una diversa."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Colar último ditado está inativo: seu atalho já é usado por outra ação. Grave um diferente."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«Вставить последнюю диктовку» неактивно: это сочетание клавиш уже назначено другому действию. Запишите другое."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«Вставити останнє диктування» неактивне: його скорочення вже використовує інша дія. Запишіть інше."
+          }
+        }
+      }
+    },
+    "incolla ultima dettatura, ultima dettatura; paste last dictation, paste again, incolla di nuovo, reincolla, ripeti, repeat, last transcript, ultima trascrizione, ctrl cmd v, scorciatoia" : {
+      "comment" : "Hidden search synonyms, comma-separated (text before ; ranks higher). Use words people type in your language.",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "letztes Diktat einfügen, letztes Diktat; paste last dictation, paste again, erneut einfügen, nochmal einfügen, wiederholen, repeat, last transcript, letztes Transkript, ctrl cmd v, Kurzbefehl, Tastenkürzel"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "pegar último dictado, último dictado; paste last dictation, paste again, pegar de nuevo, volver a pegar, repetir, repeat, last transcript, última transcripción, ctrl cmd v, atajo"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "coller la dernière dictée, dernière dictée; paste last dictation, paste again, coller à nouveau, recoller, répéter, repeat, last transcript, dernière transcription, ctrl cmd v, raccourci"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "incolla ultima dettatura, ultima dettatura; paste last dictation, paste again, incolla di nuovo, reincolla, ripeti, repeat, last transcript, ultima trascrizione, ctrl cmd v, scorciatoia"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "colar último ditado, último ditado; paste last dictation, paste again, colar de novo, colar novamente, repetir, repeat, last transcript, última transcrição, ctrl cmd v, atalho"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "вставить последнюю диктовку, последняя диктовка; paste last dictation, paste again, вставить снова, вставить ещё раз, повторить, repeat, last transcript, последняя расшифровка, ctrl cmd v, сочетание клавиш"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "вставити останнє диктування, останнє диктування; paste last dictation, paste again, вставити знову, вставити ще раз, повторити, repeat, last transcript, остання розшифровка, ctrl cmd v, скорочення"
+          }
+        }
+      }
+    },
+    "No sound yet" : {
+      "comment" : "Pill, while recording: the microphone has delivered nothing so far. Two lines of 103 pt at most",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Noch kein Ton"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aún no hay sonido"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pas encore de son"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ancora nessun suono"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ainda sem som"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Звука пока нет"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Звуку поки немає"
           }
         }
       }

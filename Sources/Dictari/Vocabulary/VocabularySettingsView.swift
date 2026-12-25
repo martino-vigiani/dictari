@@ -310,8 +310,7 @@ private struct VocabularyTermRow: View {
 
     @State private var isHovered = false
     @State private var learningMode: VocabularyLearningMode?
-    @State private var alternativesDraft = ""
-    @State private var textDraft = ""
+    @State private var draft = VocabularyDraft()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var enabledBinding: Binding<Bool> {
@@ -379,8 +378,12 @@ private struct VocabularyTermRow: View {
         .background(isExpanded ? Mono.fieldFill.opacity(0.5) : (isHovered ? Mono.hover.opacity(0.5) : Color.clear))
         .monoAnimation(Motion.hover, value: isHovered)
         .monoAnimation(Motion.snap, value: term.enabled)
+        // Every way of closing the row saves it: Done, its own header, opening another word or
+        // leaving the page.
+        .onChange(of: isExpanded) { if !isExpanded { commit() } }
+        .onDisappear { if isExpanded { commit() } }
         .sheet(item: $learningMode) { mode in
-            VocabularyLearningSheet(term: editedTerm, history: history, knownTerms: knownTerms,
+            VocabularyLearningSheet(term: draft.applied(to: term), history: history, knownTerms: knownTerms,
                                     mode: mode, onAdd: addLearnedAlternatives)
         }
     }
@@ -400,14 +403,14 @@ private struct VocabularyTermRow: View {
             labelledField(
                 Text("Word", comment: "Vocabulary editor field label"),
                 placeholder: Text(verbatim: "Martino"),
-                text: $textDraft,
+                text: $draft.text,
                 help: nil
             )
             labelledField(
                 Text("Heard as", comment: "Vocabulary editor field label: misheard spellings of the word"),
                 placeholder: Text("Spellings you have seen in transcriptions",
                                   comment: "Placeholder of the Heard as field"),
-                text: $alternativesDraft,
+                text: $draft.alternatives,
                 help: Text("Add real mishearings, separated by commas. Dictari matches them exactly.",
                            comment: "Help under the Heard as field")
             )
@@ -418,15 +421,12 @@ private struct VocabularyTermRow: View {
                     Button("Use a Sentence…") { learningMode = .sentence }
                 }
                 .buttonStyle(MonoActionButtonStyle(.secondary, size: .small))
-                .disabled(textDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
                 Spacer()
 
-                Button("Done") {
-                    commit()
-                    onToggleExpanded()
-                }
-                .buttonStyle(MonoActionButtonStyle(.primary, size: .small))
+                Button("Done", action: onToggleExpanded)
+                    .buttonStyle(MonoActionButtonStyle(.primary, size: .small))
             }
             .padding(.top, 2)
         }
@@ -464,44 +464,26 @@ private struct VocabularyTermRow: View {
         }
     }
 
-    private func beginEditing() {
-        textDraft = term.text
-        alternativesDraft = term.alternatives.joined(separator: ", ")
+    private func toggleEditing() {
+        if !isExpanded { draft = VocabularyDraft(term) }
         onToggleExpanded()
     }
 
-    private func toggleEditing() {
-        if isExpanded {
-            commit()
-            onToggleExpanded()
-        } else {
-            beginEditing()
-        }
-    }
-
-    private var editedTerm: VocabularyTerm {
-        var next = term
-        let trimmed = textDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmed.isEmpty { next.text = trimmed }
-        next.alternatives = alternativesDraft
-            .split(separator: ",")
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-        return next
-    }
-
     private func addLearnedAlternatives(_ phrases: [String]) {
-        var next = editedTerm
+        var next = draft.applied(to: term)
         for phrase in phrases {
             guard VocabularySuggestions.validationMessage(for: phrase, term: next, knownTerms: knownTerms) == nil else { continue }
             next.alternatives.append(phrase)
         }
-        alternativesDraft = next.alternatives.joined(separator: ", ")
+        draft = VocabularyDraft(next)
         onUpdate(next)
     }
 
     private func commit() {
-        onUpdate(editedTerm)
+        guard draft.hasChanges else { return }
+        let next = draft.applied(to: term)
+        draft = VocabularyDraft(next)
+        onUpdate(next)
     }
 }
 

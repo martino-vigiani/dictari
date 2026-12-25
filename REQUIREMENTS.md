@@ -568,9 +568,12 @@ Dark capsule with three explicit pointer targets: cancel, live feedback, and fin
 ```
 [ × ]  [════════ live waveform ════════]  [ ✓ ]
 ```
-- **Cancel:** dark circular `×`; discards the active recording exactly like Escape.
+- **Cancel:** dark circular `×`; discards the active recording exactly like Escape (Undo: FR-11).
 - **Feedback:** the live waveform remains non-interactive. Partial transcript text is never shown
-  in the pill; capable models write it only into a safely owned focused-field range.
+  in the pill; capable models write it only into a safely owned focused-field range. If the input has
+  delivered nothing but exact zeros after 2 s (counted again after an automatic switch to the built-in
+  microphone), a slashed microphone and "No sound yet" replace the waveform until the first sound;
+  the orb shows the symbol alone. Recording goes on. Not in Conversation Mode.
 - **Finish:** white circular `✓`; stops capture, transcribes, and delivers the final text exactly
   like the stop hotkey.
 - Both actions are real accessible buttons with separate hit areas, labels, hints, tooltips, and
@@ -596,10 +599,14 @@ selected screen edge without moving the host window; suppress the size animation
 Motion. The panel remains non-activating and transparent margins pass clicks through.
 
 ### Error / No-Speech
-Width 240 pt. `"waveform.slash"` + `"No speech detected"` / error string (11 pt secondary). 2 000 ms then dismisses, matching the menu-bar error hold and leaving enough time to read recovery guidance. No red, no color.
+260 × 36 pt. `"waveform.slash"` + `"No speech detected"` / error string (11 pt secondary), on two lines where a language needs them. 2 000 ms then dismisses, matching the menu-bar error hold and leaving enough time to read recovery guidance. No red, no color.
+Too far from the mic, a model that was not ready and a failed or timed-out transcription also offer
+**Try again** (300 pt, 6 s) while their recording is saved and the engine is free. It pastes like a dictation;
+Retry in History copies.
 
 ### Cancelled
-Immediate exit animation (180 ms), no label. Silence is the acknowledgement.
+Immediate exit animation (180 ms), no label. Silence is the acknowledgement. Only when FR-11 offers Undo
+the pill says "Discarded" beside the button for 5 s; hovering pauses the countdown and Escape stays free.
 
 ---
 
@@ -701,7 +708,7 @@ Detected at Stop: text is copied to clipboard and the compact transcript preview
 ### Native status-item menu
 Assign an `NSMenu` to `NSStatusItem.menu`. AppKit owns the menu's material, sizing, placement, pointer tracking, keyboard navigation and dismissal, adopting the system appearance on the running macOS version. Use standard `NSMenuItem` rows, section headers, separators and one checked Profile submenu; no custom window, hosting view, background material, corner mask or presentation animation.
 
-Contents: app name; status only when recording, processing or requiring attention; Start/Finish/Cancel and Copy Last Dictation grouped first; then Profile and Settings; finally About Dictari and Quit. The About submenu contains version, model and Check for Updates. Keep the recording shortcut as a concise native subtitle. Copy displays a bounded native preview on macOS 14.4+ and retains the complete transcript. Populate when AppKit requests an update, and update existing item properties for live state changes without rebuilding the menu during tracking.
+Contents: app name; status only when recording, processing or requiring attention; Start/Finish/Cancel, Copy Last Dictation and Paste Last Dictation (FR-25) grouped first; then Profile and Settings; finally About Dictari and Quit. The About submenu contains version, model and Check for Updates. Keep the recording shortcut as a concise native subtitle. Copy displays a bounded native preview on macOS 14.4+ and retains the complete transcript. Populate when AppKit requests an update, and update existing item properties for live state changes without rebuilding the menu during tracking.
 
 ---
 
@@ -716,7 +723,7 @@ including ones behind an "Advanced" disclosure. Page titles always equal the sid
 | Group | Pages (symbol) | Holds |
 |---|---|---|
 | Overview | Home (`house`) | Stats, missing permissions, "Your setup" card (microphone, shortcut, languages) |
-| Dictation | Dictation (`keyboard`) | Shortcut, mode, Conversation Mode, cancel; Languages I speak, language, spoken punctuation; capital letter, trailing space; Advanced: how text is inserted, keep clipboard, Live Typing |
+| Dictation | Dictation (`keyboard`) | Shortcut, mode, Conversation Mode, Paste Last Dictation, cancel; Languages I speak, language, spoken punctuation; capital letter, trailing space; Advanced: how text is inserted, keep clipboard, Live Typing |
 | | Microphone & Sound (`mic`) | Microphone first; start/stop beep; stop by itself + quiet for; Advanced: what counts as silence, ignore distant voices |
 | | Profiles (`slider.horizontal.3`) | Profiles and Language per Application |
 | Words & Corrections | Vocabulary, Fix Mistakes | Custom words; Apple Intelligence fixes and per-app rules |
@@ -810,7 +817,7 @@ Centered `"clock"` 28 pt secondary + "No transcriptions yet" (14 pt) + "Your dic
 | FR-8 | The default model is `whisper-large-v3-turbo` (8-bit); downloaded on first run with progress. |
 | FR-9 | Transcribed text is injected into the frontmost field; primary = paste (⌘V), alternative = character typing (CGEvent). |
 | FR-10 | When paste injection is used, the original pasteboard is restored if "Restore clipboard" is enabled. |
-| FR-11 | Escape during an active session cancels recognition and discards the transcript. |
+| FR-11 | Escape during an active session cancels recognition and discards the transcript. A cancelled recording of 5 s or more with sound in it can be brought back with Undo on the pill for 5 s; until then its audio stays in memory only. |
 | FR-12 | The user can select the active microphone input from Settings; selection persists. |
 | FR-13 | The user can switch the active model from Settings; switch applies next session. |
 | FR-14 | The user can download additional models from a curated in-app list with per-model progress. |
@@ -824,6 +831,7 @@ Centered `"clock"` 28 pt secondary + "No transcriptions yet" (14 pt) + "Your dic
 | FR-22 | The app lives in the menu bar with idle / recording / processing icon states. |
 | FR-23 | All user data stored locally in `~/Library/Application Support/Dictari/`; nothing transmitted by default. Optional local MCP access is disabled by default, scoped by data category, and discloses that requested content becomes visible to the connected AI provider. |
 | FR-24 | *(post-MVP)* Per-app injection behavior overrides (e.g. force typing in Terminal). |
+| FR-25 | Paste Last Dictation, in the menu and on an optional shortcut (off by default, ⌃⌘V suggested), pastes the last text again into the focused field, with the checks and clipboard restore of a dictation. Ignored while recording or transcribing; adds nothing to History or the statistics. |
 
 ---
 
@@ -1106,7 +1114,7 @@ These are hard gates, not aspirations. A build that violates any of them is a re
 
 ## Feature and performance refinement — 5 September 2026
 
-- Menu offers Copy Last Transcription from the existing in-memory latest transcript, independently of pill visibility and history retention. Disabled before a transcript exists in this app session. It copies only; no synthetic paste, no new global shortcut and no additional persistence.
+- Menu offers Copy Last Transcription from the existing in-memory latest transcript, independently of pill visibility and history retention. Disabled before a transcript exists in this app session. It copies only; no synthetic paste, no new global shortcut and no additional persistence. (Pasting it is a separate item since 25 December 2026: FR-25.)
 - Explicit Clear All Transcriptions also clears this in-memory copy; saved recoveries remain untouched and an active dictation is not cancelled.
 - Vocabulary settings preview consumes corrected text and ordered corrections from a single matcher pass.
 
@@ -1124,7 +1132,7 @@ These are hard gates, not aspirations. A build that violates any of them is a re
 - Precedence: application rule > selected profile language > default language. `auto` explicitly requests detection. Matching is for the frontmost application when capture starts, not a browser tab/site.
 - Four fixed profiles are selectable in General and the menu bar. Default follows general formatting; Code preserves case/punctuation and adds no suffix; Email capitalises the first letter and adds a space; Notes capitalises and adds a newline. Each profile can remember a language. These conservative rules supersede the earlier proposed Code lowercasing/punctuation stripping, which could corrupt identifiers. No AI rewriting, code generation, model switching or per-profile vocabulary fork.
 - Engine/language/formatting are frozen for a recording. The existing workspace lookup runs after audio capture starts. Changes during recording apply to the next session. No background polling or new model loads.
-- Profile formatting is applied once before delivery; clipboard fallback, latest transcript, history and successful-transcription recovery text use that result. A failed inference retried from raw recovery audio still uses its saved language and the existing plain-text retry path.
+- Profile formatting is applied once before delivery; clipboard fallback, latest transcript, history and successful-transcription recovery text use that result. A failed inference retried from raw recovery audio still uses its saved language and the existing plain-text retry path. Undo and Try again on the pill deliver like the original dictation, the app's format included.
 - Settings additions are optional for backward decoding; unknown profile names fall back to Default.
 
 ## Files, meetings and team packages — 5 September 2026

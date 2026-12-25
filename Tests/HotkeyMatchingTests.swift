@@ -109,6 +109,32 @@ final class HotkeyRoutingTests: XCTestCase {
         XCTAssertEqual(log.events, ["activate", "deactivate"])
     }
 
+    func testTheDictationKeyIsHeldFromPressToRelease() {
+        // A push-to-talk press that has to wait for the microphone prompt asks this before starting.
+        let (manager, _) = makeManager(mode: .pushToTalk)
+        for action in [HotkeyManager.Action.dictation, .revision] {
+            XCTAssertFalse(manager.isDictationKeyHeld)
+            manager.receive(action, pressed: true, at: 10)
+            XCTAssertTrue(manager.isDictationKeyHeld)
+            manager.receive(action, pressed: false, at: 12)
+        }
+        XCTAssertFalse(manager.isDictationKeyHeld)
+        manager.receive(.conversation, pressed: true, at: 20)
+        XCTAssertFalse(manager.isDictationKeyHeld)
+    }
+
+    func testNoShortcutActsWhileANewOneIsBeingRecorded() {
+        let (manager, log) = makeManager()
+        manager.pause()
+        manager.receive(.dictation, pressed: true, at: 10)
+        manager.receive(.dictation, pressed: false, at: 10.1)
+        XCTAssertEqual(log.events, [])
+        manager.resume()
+        manager.receive(.dictation, pressed: true, at: 11)
+        XCTAssertEqual(log.events, ["activate"])
+        XCTAssertFalse(manager.isAvailable, "resuming must not register anything before start()")
+    }
+
     func testAReleaseWithoutItsPressIsIgnored() {
         let (manager, log) = makeManager(mode: .pushToTalk)
         manager.receive(.dictation, pressed: false, at: 10)

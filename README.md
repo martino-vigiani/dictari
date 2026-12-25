@@ -16,7 +16,8 @@ macOS 26 or later · Apple Silicon
 ## Install
 
 1. Open the DMG and drag Dictari to Applications.
-2. Open Dictari and allow Microphone and Accessibility when asked.
+2. Open Dictari and allow Microphone and Accessibility when asked. On macOS 27.3 and later, System Settings calls
+   the second one "System & App Protection Override".
 3. Pick a model. It downloads once (about 480 MB for the default), then works offline.
 
 Prefer the terminal?
@@ -31,18 +32,21 @@ Updates install automatically.
 
 - Press **⌥ Space** (Option + Space) anywhere. Dictari starts listening.
 - Speak.
-- Press **⌥ Space** again. The text appears where your cursor is. Press **Esc** to cancel instead.
+- Press **⌥ Space** again. The text appears where your cursor is. Press **Esc** to cancel instead; after a
+  longer recording the pill offers Undo for a few seconds.
+- Pasted in the wrong place? **Paste Last Dictation** in the menu bar menu puts it where the cursor is now.
 
 You can change the shortcut, or switch to push-to-talk (hold to record), in Settings.
 
 ## Features
 
-- On-device speech recognition with Parakeet (default, 25 European languages) and Whisper models.
+- On-device speech recognition with Parakeet (default, 25 European languages), Cohere Transcribe Nano and Whisper models.
 - Vocabulary corrections for names, jargon and words the model keeps getting wrong.
 - Local history of your dictations, with saved recordings for recovery.
 - Transcribe audio and video files, or capture a meeting from a chosen app, with speaker labels.
 - Optional live typing: text appears as you speak.
-- A local MCP server, so AI agents such as Claude Code, Codex or Cursor can read your transcripts. Off by default.
+- A local MCP server, so AI agents such as Claude Code, Codex or Cursor can search your dictations and meetings and suggest
+  vocabulary fixes for you to approve. Off by default.
 - Per-app writing rules, spoken formatting and optional clean-up with Apple Intelligence.
 
 <p align="center">

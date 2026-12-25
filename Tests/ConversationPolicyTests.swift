@@ -124,6 +124,10 @@ final class ConversationPolicyTests: XCTestCase {
         // A voice across the room under the proximity filter.
         XCTAssertEqual(ConversationPolicy.segmentDisposition(
             duration: 4, peak: 0.2, speechLevel: 0.1, minimumSpeechLevel: 0.3), .discard)
+        // Fewer samples than the engine accepts.
+        XCTAssertEqual(ConversationPolicy.segmentDisposition(
+            duration: 0.4, peak: 0.5, speechLevel: 0.5, minimumSpeechLevel: 0,
+            sampleCount: 4_500, minimumSamples: 4_800), .discard)
     }
 
     func testARealTurnIsTranscribed() {
@@ -197,6 +201,27 @@ final class ConversationPolicyTests: XCTestCase {
         XCTAssertEqual(chain.pendingCount, 0)
     }
 
+    /// Regression: Escape while the last turns were being delivered left their audio on disk.
+    /// Only turns still pending are discarded: a finished one, failed or not, keeps its own.
+    @MainActor
+    func testOnlyUnfinishedTurnsOfferTheirSavedAudioForDiscarding() async {
+        let chain = OrderedSegmentChain()
+        let ids = [UUID(), UUID()]
+        let copies = ids.map { id in Task<UUID?, Never> { id } }
+        let (gate, open) = AsyncStream<Void>.makeStream()
+        let first = chain.enqueue(safetyCopy: copies[0]) {}
+        chain.enqueue(safetyCopy: copies[1]) { for await _ in gate {} }
+        XCTAssertEqual(chain.unfinishedSafetyCopies, copies)
+
+        await first.value
+        chain.cancelAll()
+        XCTAssertEqual(chain.unfinishedSafetyCopies, [copies[1]])
+
+        open.finish()
+        await chain.last?.value
+        XCTAssertEqual(chain.unfinishedSafetyCopies, [])
+    }
+
     // MARK: - Undelivered text: accumulation and the end-of-conversation pill
 
     func testUndeliveredTurnsAccumulateInSpeakingOrder() {
@@ -211,7 +236,10 @@ final class ConversationPolicyTests: XCTestCase {
     func testASpokenLineBreakIsNotFollowedByASpace() {
         var transcript = ConversationTranscript()
         transcript.insert("Dear Anna,\n", at: 0)
-        XCTAssertEqual(transcript.text, "Dear Anna,")
+        XCTAssertEqual(transcript.text, "Dear Anna,\n")
+        transcript.insert("Thank you", at: 1)
+        transcript.insert("\nBest", at: 2)
+        XCTAssertEqual(transcript.text, "Dear Anna,\nThank you\nBest")
         var withBreak = ConversationTranscript()
         withBreak.insert("one\ntwo", at: 0)
         withBreak.insert("three", at: 1)
@@ -243,6 +271,14 @@ final class ConversationPolicyTests: XCTestCase {
 
         outcome.record(.delivered(.copiedToClipboard, text: "keep me"), index: 4)
         XCTAssertEqual(ConversationPolicy.endPresentation(outcome), .copied("keep me"))
+    }
+
+    func testLineBreaksAloneAreNotShownAsUndeliveredText() {
+        var outcome = ConversationOutcome()
+        outcome.record(.delivered(.copiedToClipboard, text: "\n"), index: 0)
+        XCTAssertEqual(ConversationPolicy.endPresentation(outcome), .quiet)
+        outcome.record(.delivered(.copiedToClipboard, text: "Dear Anna,"), index: 1)
+        XCTAssertEqual(ConversationPolicy.endPresentation(outcome), .copied("\nDear Anna,"))
     }
 
     // MARK: - Pill

@@ -68,39 +68,37 @@ struct DictationSettingsView: View {
 
                     SettingsRow("Conversation Mode",
                                 sublabel: "Keeps listening: each pause pastes what you said. Press again to stop.") {
-                        HStack(spacing: 6) {
-                            if settings.data.conversationShortcut != nil {
-                                KeyRecorderView(shortcut: conversationShortcutBinding)
-                                    .transition(.opacity)
-                                Button {
-                                    shortcutError = nil
-                                    app.settings.data.conversationShortcut = nil
-                                } label: {
-                                    Image(systemName: "xmark.circle")
-                                }
-                                .buttonStyle(MonoGlyphButtonStyle())
-                                .accessibilityLabel("Turn Off Conversation Mode")
-                                .help("Turn off Conversation Mode")
-                                .transition(.opacity)
-                            } else {
-                                Button("Turn On") {
-                                    shortcutError = nil
-                                    app.settings.data.conversationShortcut =
-                                        app.settings.data.conversationShortcutChoice ?? .defaultConversation
-                                }
-                                .buttonStyle(MonoActionButtonStyle(.secondary, size: .small))
-                                .transition(.opacity)
-                            }
-                        }
-                        .monoAnimation(Motion.swap, value: settings.data.conversationShortcut == nil)
+                        optionalShortcut(
+                            conversationShortcutBinding, isOn: settings.data.conversationShortcut != nil,
+                            turnOffLabel: "Turn off Conversation Mode",
+                            turnOn: {
+                                app.settings.data.conversationShortcut =
+                                    app.settings.data.conversationShortcutChoice ?? .defaultConversation
+                            },
+                            turnOff: { app.settings.data.conversationShortcut = nil }
+                        )
                     }
                     .onChange(of: settings.data.conversationShortcut) { app.applySettings() }
                     .settingsSearchAnchor("dictation.conversation")
 
                     SettingsCardDivider()
 
+                    SettingsRow("Paste Last Dictation",
+                                sublabel: "Pastes your last dictation again where your cursor is.") {
+                        optionalShortcut(
+                            pasteLastShortcutBinding, isOn: settings.data.pasteLastShortcut != nil,
+                            turnOffLabel: "Turn off the Paste Last Dictation shortcut",
+                            turnOn: { app.settings.data.pasteLastShortcut = .defaultPasteLast },
+                            turnOff: { app.settings.data.pasteLastShortcut = nil }
+                        )
+                    }
+                    .onChange(of: settings.data.pasteLastShortcut) { app.applySettings() }
+                    .settingsSearchAnchor("dictation.pasteLast")
+
+                    SettingsCardDivider()
+
                     SettingsRow("Cancel Dictation",
-                                sublabel: "Throws away the recording without writing anything") {
+                                sublabel: "Throws away the recording. The pill offers Undo if it was longer than 5 seconds.") {
                         KeyRecorderView(shortcut: editableShortcut(cancel: true))
                     }
                     .onChange(of: settings.data.cancelShortcut) { app.applySettings() }
@@ -265,7 +263,7 @@ struct DictationSettingsView: View {
     /// Replaces the old "Shortcuts work system-wide" tip card at the bottom of the page: the
     /// advice belongs under the shortcuts it is about.
     private static var shortcutFootnote: String {
-        String(localized: "Shortcuts work in every app and need Accessibility access. Avoid combinations macOS or another app already uses.")
+        String(localized: "Shortcuts work in every app. Avoid combinations macOS or another app already uses.")
     }
 
     /// Everything that is wrong with the shortcuts right now, in display order. Derived from
@@ -283,7 +281,42 @@ struct DictationSettingsView: View {
                                                 cancel: data.cancelShortcut) == nil {
             notices.append(String(localized: "Conversation Mode is inactive: its shortcut is already used by another action. Record a different one."))
         }
+        if data.pasteLastShortcut != nil, app.pasteLastShortcut == nil {
+            notices.append(String(localized: "Paste Last Dictation is inactive: its shortcut is already used by another action. Record a different one."))
+        }
         return notices
+    }
+
+    /// A shortcut the user can do without: a Turn On button, then the recorder and the way back.
+    private func optionalShortcut(
+        _ shortcut: Binding<Shortcut>, isOn: Bool,
+        turnOffLabel: LocalizedStringKey,
+        turnOn: @escaping () -> Void, turnOff: @escaping () -> Void
+    ) -> some View {
+        HStack(spacing: 6) {
+            if isOn {
+                KeyRecorderView(shortcut: shortcut)
+                    .transition(.opacity)
+                Button {
+                    shortcutError = nil
+                    turnOff()
+                } label: {
+                    Image(systemName: "xmark.circle")
+                }
+                .buttonStyle(MonoGlyphButtonStyle())
+                .accessibilityLabel(turnOffLabel)
+                .help(turnOffLabel)
+                .transition(.opacity)
+            } else {
+                Button("Turn On") {
+                    shortcutError = nil
+                    turnOn()
+                }
+                .buttonStyle(MonoActionButtonStyle(.secondary, size: .small))
+                .transition(.opacity)
+            }
+        }
+        .monoAnimation(Motion.swap, value: isOn)
     }
 
     private func editableShortcut(cancel: Bool) -> Binding<Shortcut> {
@@ -292,12 +325,13 @@ struct DictationSettingsView: View {
             set: { shortcut in
                 let other = cancel ? app.settings.data.dictationShortcut : app.settings.data.cancelShortcut
                 guard shortcut != .finderSearch else {
-                    shortcutError = String(localized: "Option Command Space belongs to Finder Search. Choose another shortcut.")
+                    shortcutError = Self.message(for: .systemOwned)
                     return
                 }
                 guard shortcut != .revisionDictation, shortcut != other,
-                      shortcut != app.settings.data.conversationShortcut else {
-                    shortcutError = String(localized: "Choose a different shortcut. This combination already has an action.")
+                      shortcut != app.settings.data.conversationShortcut,
+                      shortcut != app.settings.data.pasteLastShortcut else {
+                    shortcutError = Self.message(for: .duplicate)
                     return
                 }
                 shortcutError = nil
@@ -312,21 +346,37 @@ struct DictationSettingsView: View {
         Binding(
             get: { app.settings.data.conversationShortcut ?? .defaultConversation },
             set: { shortcut in
-                switch ConversationPolicy.validate(shortcut,
-                                                   dictation: app.settings.data.dictationShortcut,
-                                                   cancel: app.settings.data.cancelShortcut) {
-                case .systemOwned:
-                    shortcutError = String(localized: "Option Command Space belongs to Finder Search. Choose another shortcut.")
-                case .unsafe:
-                    shortcutError = String(localized: "Conversation Mode needs a modifier (Command, Option, Control or Shift) or a function key.")
-                case .duplicate:
-                    shortcutError = String(localized: "Choose a different shortcut. This combination already has an action.")
-                case nil:
-                    shortcutError = nil
-                    app.settings.data.conversationShortcut = shortcut
-                }
+                let problem = ConversationPolicy.validate(shortcut,
+                                                          dictation: app.settings.data.dictationShortcut,
+                                                          cancel: app.settings.data.cancelShortcut,
+                                                          pasteLast: app.settings.data.pasteLastShortcut)
+                shortcutError = problem.map(Self.message)
+                if problem == nil { app.settings.data.conversationShortcut = shortcut }
             }
         )
+    }
+
+    private var pasteLastShortcutBinding: Binding<Shortcut> {
+        Binding(
+            get: { app.settings.data.pasteLastShortcut ?? .defaultPasteLast },
+            set: { shortcut in
+                let problem = PasteLastPolicy.validate(shortcut,
+                                                       dictation: app.settings.data.dictationShortcut,
+                                                       cancel: app.settings.data.cancelShortcut,
+                                                       conversation: app.settings.data.conversationShortcut)
+                shortcutError = problem.map(Self.message)
+                if problem == nil { app.settings.data.pasteLastShortcut = shortcut }
+            }
+        )
+    }
+
+    private static func message(for problem: ConversationPolicy.ShortcutProblem) -> String {
+        switch problem {
+        case .systemOwned:
+            return String(localized: "Option Command Space belongs to Finder Search. Choose another shortcut.")
+        case .unsafe: return HotkeyError.unsafeShortcut.localizedDescription
+        case .duplicate: return HotkeyError.duplicateShortcut.localizedDescription
+        }
     }
 }
 

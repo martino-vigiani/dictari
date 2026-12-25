@@ -12,7 +12,7 @@ cd "$(dirname "$0")/.."
 # AudioCaptureTests speaks through the speakers when the microphone is allowed.
 LOCAL_ONLY=(
   ASRQualityBenchmarkTests AudioCaptureTests BackgroundTranscriptionRuntimeTests
-  ClipboardPerformanceBenchmarks LiveStreamingBudgetTests MeetingSpeakerRuntimeTests
+  ClipboardPerformanceBenchmarks CohereEngineTests LiveStreamingBudgetTests MeetingSpeakerRuntimeTests
   RealModelConfidenceTests RecoveredDictationReplayTests StreamingTranscriptionTests
   TranscriptionEngineTests TranscriptionLatencyBenchmarkTests
 )

@@ -108,6 +108,8 @@ final class VocabularySuggestionsTests: XCTestCase {
         let other = VocabularyTerm(text: "Different", alternatives: ["Klaud Code"])
         XCTAssertNotNil(VocabularySuggestions.validationMessage(for: "Klaud Code", term: term, knownTerms: [other]))
         XCTAssertNil(VocabularySuggestions.validationMessage(for: "Claud Code", term: term, knownTerms: []))
+        // The corrector matches a spelling's own inner punctuation.
+        XCTAssertNil(VocabularySuggestions.validationMessage(for: "nod.js", term: VocabularyTerm(text: "Node.js"), knownTerms: []))
     }
 
     @MainActor func testFindingSuggestionsDoesNotApplyThemAndConfirmedVariantPersists() async throws {

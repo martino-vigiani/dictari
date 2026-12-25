@@ -22,18 +22,29 @@ struct OnboardingModelView: View {
     }
     private var isActiveChoice: Bool { chosen.id == app.settings.data.activeModelID }
 
+    private var status: ModelState {
+        OnboardingModelStatus.resolve(
+            chosenID: chosen.id, activeID: app.settings.data.activeModelID,
+            modelState: app.modelState, downloadState: app.modelDownloadState
+        )
+    }
     private var progress: Double? {
-        if case .loading(let value) = app.modelState { return value }
+        if case .loading(let value) = status { return value }
         return nil
     }
     private var isLoading: Bool {
-        if case .loading = app.modelState { return true }
+        if case .loading = status { return true }
         return false
     }
-    private var isReady: Bool { app.modelState == .ready }
+    private var isReady: Bool { status == .ready }
     private var failure: String? {
-        if case .failed(let reason) = app.modelState { return reason }
+        if case .failed(let reason) = status { return reason }
         return nil
+    }
+    /// Setup can go on without the chosen model: after a failure, or while another model that is
+    /// already loaded does the dictating.
+    private var canContinueAnyway: Bool {
+        failure != nil || (isLoading && !isActiveChoice && app.modelState == .ready)
     }
 
     var body: some View {
@@ -84,7 +95,8 @@ struct OnboardingModelView: View {
                 }
                 .menuStyle(.borderlessButton)
                 .fixedSize()
-                .disabled(isLoading)
+                // Picking another model would hide a download that still switches the model at its end.
+                .disabled(isLoading || app.modelDownloadState.isInProgress)
                 .padding(.top, 10)
                 .staged(3)
 
@@ -96,12 +108,17 @@ struct OnboardingModelView: View {
             }
             .padding(.top, 20)
         } actions: {
-            if failure != nil {
+            if canContinueAnyway {
                 OnboardingButton(title: Strings.continueAnyway, kind: .quiet, action: onContinue)
             }
             OnboardingButton(title: primaryTitle, isEnabled: !isLoading, action: primaryAction)
         }
-        .onAppear { if selection == nil { selection = app.settings.data.activeModelID } }
+        .onAppear {
+            guard selection == nil else { return }
+            // Coming back to this step during a download shows that download.
+            let downloading = app.modelDownloadState.isInProgress ? app.modelDownloadState.modelID : nil
+            selection = downloading ?? app.settings.data.activeModelID
+        }
         .task(id: isLoading) {
             // File inspection must not block SwiftUI's first render or run for every progress
             // update. Recheck after loading ends; never walk the model tree from body.
@@ -181,8 +198,8 @@ struct OnboardingModelView: View {
         let target = chosen
         Task {
             if target.id != app.settings.data.activeModelID {
-                // Switching builds a fresh engine and drives `modelState` all the way through
-                // download, so the bar above needs nothing else wired to it.
+                // The active model keeps `modelState` until the new one is ready; progress and
+                // failure of the new one arrive in `modelDownloadState` (`OnboardingModelStatus`).
                 await app.setActiveModel(target)
             } else {
                 await app.reloadModel()

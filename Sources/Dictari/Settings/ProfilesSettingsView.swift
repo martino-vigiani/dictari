@@ -72,7 +72,7 @@ struct ProfilesSettingsView: View {
                     if !(app.settings.data.customDictationProfiles ?? []).isEmpty { Divider() }
                     ForEach(app.settings.data.customDictationProfiles ?? []) { Text($0.name).tag($0.id) }
                 }
-                .labelsHidden().frame(width: 150)
+                .labelsHidden().frame(width: 150, alignment: .trailing)
             }
             .settingsSearchAnchor("profiles.profile")
             if app.settings.data.selectedCustomDictationProfile == nil {

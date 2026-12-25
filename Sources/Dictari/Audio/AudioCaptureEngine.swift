@@ -39,6 +39,20 @@ final class AudioCaptureEngine {
     /// turned it off) without paying for the copies.
     var streamsSamples = false
 
+    /// Whether the running session's microphone is already delivering sound. True as soon as
+    /// `start()` returns, except with a Bluetooth input: it is opened cold and delivers exact
+    /// zeros for about half a second, so anything said before it wakes is lost.
+    private(set) var inputIsLive = false
+
+    /// Fired once per session when a late microphone starts delivering sound, and at the latest
+    /// when the wait for it ends (`silentInputDeadline`). Never fired when `inputIsLive` was
+    /// already true on return from `start()`, nor after `stop()` / `cancel()`.
+    var onInputLive: (() -> Void)?
+
+    /// True when the running session has still heard nothing at all by `silentInputDeadline`, on
+    /// the built-in microphone too if it moved there; false at the first sound after that.
+    var onInputSilence: ((Bool) -> Void)?
+
     // MARK: Configuration (applied on next `start()`)
 
     private var vadEnabled: Bool = false
@@ -50,7 +64,10 @@ final class AudioCaptureEngine {
 
     /// Replaced, never reused, after a hardware route change: see `handleConfigurationChange`.
     private var engine = AVAudioEngine()
-    private var converter: AVAudioConverter?
+    private var converter: CaptureConverter?
+    /// The device this engine's input was explicitly set to, nil while it follows the system
+    /// default. An engine cannot be told to go back to the default: see `InputBindingDecision`.
+    private var boundInputDeviceID: AudioDeviceID?
     private var isRunning = false
 
     // MARK: Route-change state (main actor)
@@ -88,10 +105,14 @@ final class AudioCaptureEngine {
 
     // MARK: Dead-input fallback state (main actor)
 
-    /// The built-in microphone this session moved to after its Bluetooth input delivered
+    /// The built-in microphone this session uses instead of a Bluetooth input that delivers
     /// nothing. Only for the running session: `stop()` / `cancel()` clear it, and the next
-    /// session follows the user's input choice again.
+    /// session follows the user's input choice again unless `deadInput` says otherwise.
     private var sessionFallbackDeviceID: AudioDeviceID?
+    /// The input the running session gave up on; nil when it began on the built-in microphone.
+    private var sessionDeadDeviceID: AudioDeviceID?
+    /// Lets the sessions after repeated failures skip the dead input for a short while.
+    private var deadInput = DeadInputMemory()
     /// Checks, shortly after `start()`, whether the input is actually delivering audio.
     private var silentInputProbeTask: Task<Void, Never>?
     /// How often to look, and when to give up. The input is opened cold (see `prearm()`), and
@@ -151,6 +172,8 @@ final class AudioCaptureEngine {
         self.vadEnabled = vadEnabled
         self.silenceSeconds = max(0.2, silenceSeconds)
         self.sensitivity = min(5, max(1, sensitivity))
+        // Choosing an input again is a request to try it.
+        if inputDeviceUID != self.inputDeviceUID { deadInput = DeadInputMemory() }
         self.inputDeviceUID = inputDeviceUID
     }
 
@@ -201,7 +224,7 @@ final class AudioCaptureEngine {
             releaseIdleInput()
             return
         }
-        if graphIsStale { rebuildEngine() }
+        if graphIsStale || mustUnbindInput() { rebuildEngine() }
         applyInputDevice(uid: inputDeviceUID)
         _ = engine.inputNode          // instantiating the node is part of the cost
         engine.prepare()
@@ -223,10 +246,14 @@ final class AudioCaptureEngine {
         idleRebuildTask?.cancel()
         idleRebuildTask = nil
         clearSessionFallback()
+        inputIsLive = false
         // A route changed since the graph was prepared: the prepared engine still describes the
         // old device, and starting it either fails or taps with the wrong rate. Rebuilding here
         // costs the cold-start time once, which is better than a failed dictation.
-        if graphIsStale { rebuildEngine() }
+        if graphIsStale || mustUnbindInput() { rebuildEngine() }
+        if deadInput.shouldSkip(effectiveInputDeviceID(), at: ProcessInfo.processInfo.systemUptime) {
+            sessionFallbackDeviceID = Self.builtInMicrophoneID()
+        }
 
         // Decide once per session, before any audio arrives, whether the incremental feed runs.
         realtime.setIncremental(streamsSamples && onSamples != nil)
@@ -254,6 +281,9 @@ final class AudioCaptureEngine {
 
         automaticRebuildsSinceStart = 0
         isRunning = true
+        inputIsLive = InputLiveness.isLive(
+            inputIsBluetooth: effectiveInputDeviceID().map(Self.isBluetooth) ?? false,
+            peakMagnitude: 0, waitIsOver: false)
         startPump()
         scheduleSilentInputProbe()
     }
@@ -277,42 +307,29 @@ final class AudioCaptureEngine {
         let inputFormat = try resolveTapFormat()
         let input = engine.inputNode
 
-        guard let converter = AVAudioConverter(from: inputFormat, to: targetFormat) else {
-            throw AudioCaptureError.unsupportedInputFormat
-        }
-        self.converter = converter
-
         // The tap delivers buffers in `inputFormat`; we convert each to 16 kHz
         // mono inside the realtime closure. Buffer size ~ small to keep latency
         // low and feed many RMS frames per second.
         let tapBufferSize: AVAudioFrameCount = 1024
-        let target = targetFormat
         let rt = realtime
 
-        // One output buffer for the whole session, reused by every callback: allocating an
-        // AVAudioPCMBuffer per tap invocation was a heap allocation ~47×/s on the realtime
-        // thread, which this file's own contract forbids. Sized to 4× the requested tap size
-        // because `bufferSize` is only a preference — AVFAudio may deliver larger buffers —
-        // with a per-call capacity check (and a slow-path alloc) in `process` as the backstop.
-        let pooledCapacity = AVAudioFrameCount(
-            Double(tapBufferSize * 4) * (target.sampleRate / inputFormat.sampleRate)
-        ) + 16
-        let pooled = PooledConversionBuffer(format: target, capacity: pooledCapacity)
+        // Pooled for 4× the requested tap size because `bufferSize` is only a preference —
+        // AVFAudio may deliver larger buffers.
+        guard let converter = CaptureConverter(
+            from: inputFormat, to: targetFormat, maximumFrames: tapBufferSize * 4
+        ) else {
+            throw AudioCaptureError.unsupportedInputFormat
+        }
+        self.converter = converter
 
         // `installTap`'s block is `@Sendable` and runs on the realtime thread.
-        // It captures only `Sendable` references (`rt`, `converter`, `target`, `pooled`)
-        // and never touches `@MainActor` state. All mutation goes through the
-        // lock inside `RealtimeState`.
+        // It captures only `Sendable` references (`rt`, `converter`) and never touches
+        // `@MainActor` state. All mutation goes through the lock inside `RealtimeState`.
         // `@Sendable` keeps this NON-isolated so AVFAudio can run it on the realtime audio
         // thread without tripping the main-actor executor assertion (the class is @MainActor).
         input.installTap(onBus: 0, bufferSize: tapBufferSize, format: inputFormat) { @Sendable buffer, _ in
-            AudioCaptureEngine.process(
-                buffer: buffer,
-                converter: converter,
-                targetFormat: target,
-                pooled: pooled,
-                into: rt
-            )
+            // RMS/VAD are computed inside `append`, under the lock, to keep one critical section.
+            converter.convert(buffer) { samples, count in rt.append(samples: samples, count: count) }
         }
 
         engine.prepare()
@@ -506,6 +523,7 @@ final class AudioCaptureEngine {
         let fresh = AVAudioEngine()
         engine = fresh
         converter = nil
+        boundInputDeviceID = nil
         graphIsStale = false
         observeConfigurationChanges(of: fresh)
     }
@@ -551,6 +569,7 @@ final class AudioCaptureEngine {
         let current = Self.currentInputHardware()
         guard current != inputHardware else { return }
         inputHardware = current
+        deadInput = DeadInputMemory()
         // A running session is left alone; the coordinator re-arms when it ends.
         guard !isRunning else { return }
         releaseIdleInput()
@@ -580,28 +599,53 @@ final class AudioCaptureEngine {
 
     // MARK: - Dead-input fallback
 
-    /// Watches the session's first moments until audio arrives or the deadline passes. See
+    /// Watches the session until audio arrives, acting once the deadline passes. See
     /// `SilentInputDecision` for why a Bluetooth input can accept the capture and then deliver
     /// nothing, with no error to react to.
     private func scheduleSilentInputProbe() {
         silentInputProbeTask?.cancel()
         silentInputProbeTask = Task { [weak self] in
-            let deadline = ContinuousClock.now + Self.silentInputDeadline
+            var deadline = ContinuousClock.now + Self.silentInputDeadline
+            var silenceReported = false
             while true {
                 try? await Task.sleep(for: Self.silentInputProbeInterval)
                 guard let self, !Task.isCancelled, self.isRunning, !self.routeChangeFinishRequested else { return }
-                if self.realtime.inputProbe().peak > 0 { break }
-                if ContinuousClock.now >= deadline {
-                    self.checkForDeadInput()
+                if self.realtime.inputProbe().peak > 0 {
+                    // The user's own input works, so earlier failures no longer count.
+                    if self.sessionFallbackDeviceID == nil { self.deadInput = DeadInputMemory() }
+                    if silenceReported { self.onInputSilence?(false) }
                     break
+                }
+                if !silenceReported, ContinuousClock.now >= deadline {
+                    silenceReported = self.checkForDeadInput()
+                    self.markInputLive(waitIsOver: true)
+                    // The microphone just moved to gets as long to be heard.
+                    deadline = ContinuousClock.now + Self.silentInputDeadline
                 }
             }
             self?.silentInputProbeTask = nil
         }
     }
 
-    private func checkForDeadInput() {
-        let currentInput = inputDeviceUID.flatMap(Self.audioDeviceID(forUID:)) ?? Self.defaultInputDeviceID()
+    /// Reports a late microphone once: from the pump at its first real sample, or from the probe
+    /// above when waiting any longer is pointless.
+    private func markInputLive(waitIsOver: Bool = false) {
+        guard isRunning, !routeChangeFinishRequested, !inputIsLive,
+              InputLiveness.isLive(inputIsBluetooth: true, peakMagnitude: realtime.inputProbe().peak,
+                                   waitIsOver: waitIsOver) else { return }
+        inputIsLive = true
+        onInputLive?()
+    }
+
+    /// The input the session records from: its fallback, else the user's choice when it
+    /// resolves, else the system default.
+    private func effectiveInputDeviceID() -> AudioDeviceID? {
+        sessionFallbackDeviceID ?? inputDeviceUID.flatMap(Self.audioDeviceID(forUID:)) ?? Self.defaultInputDeviceID()
+    }
+
+    /// True when nothing is left to try and the silence was reported.
+    private func checkForDeadInput() -> Bool {
+        let currentInput = effectiveInputDeviceID()
         let builtIn = Self.builtInMicrophoneID()
         let probe = realtime.inputProbe()
         let decision = SilentInputDecision.decide(
@@ -611,9 +655,16 @@ final class AudioCaptureEngine {
             samplesReceived: probe.samples,
             peakMagnitude: probe.peak
         )
-        guard decision == .fallBackToBuiltInMicrophone, let builtIn else { return }
+        if decision == .reportSilence {
+            Self.log.notice("the input delivered no audio (samples=\(probe.samples, privacy: .public)); still recording")
+            onInputSilence?(true)
+            return true
+        }
+        guard decision == .fallBackToBuiltInMicrophone, let builtIn else { return false }
         Self.log.notice("bluetooth input delivered no audio (samples=\(probe.samples, privacy: .public)); using the built-in microphone for this session")
+        sessionDeadDeviceID = currentInput
         switchRunningSession(to: builtIn)
+        return false
     }
 
     /// Moves the running session to `deviceID` on a fresh engine. The accumulator is kept: what
@@ -645,6 +696,12 @@ final class AudioCaptureEngine {
         silentInputProbeTask?.cancel()
         silentInputProbeTask = nil
         guard sessionFallbackDeviceID != nil else { return }
+        // Remembered only if the built-in microphone did hear something (the dead input gave
+        // exact zeros, so any peak is its own): with the lid closed it is no better a choice.
+        if let dead = sessionDeadDeviceID, realtime.inputProbe().peak > 0 {
+            deadInput.noteDead(dead, at: ProcessInfo.processInfo.systemUptime)
+        }
+        sessionDeadDeviceID = nil
         sessionFallbackDeviceID = nil
         graphIsStale = true
     }
@@ -709,6 +766,7 @@ final class AudioCaptureEngine {
             guard snapshot.level != nil || snapshot.didAutoStop || newSamples != nil else { return }
             Task { @MainActor in
                 guard let self, self.isRunning, self.pumpGeneration == generation else { return }
+                self.markInputLive()
                 if let level = snapshot.level {
                     self.onLevel?(level)
                 }
@@ -747,8 +805,17 @@ final class AudioCaptureEngine {
         setInputDevice(deviceID)
     }
 
+    /// Whether the engine still holds a device the user no longer asks for.
+    private func mustUnbindInput() -> Bool {
+        guard boundInputDeviceID != nil else { return false } // skips the device scan
+        return InputBindingDecision.needsFreshGraph(
+            boundDevice: boundInputDeviceID,
+            wantedDevice: inputDeviceUID.flatMap(Self.audioDeviceID(forUID:)))
+    }
+
     private func setInputDevice(_ deviceID: AudioDeviceID) {
         guard let audioUnit = engine.inputNode.audioUnit else { return }
+        boundInputDeviceID = deviceID
         var mutableID = deviceID
         AudioUnitSetProperty(
             audioUnit,
@@ -827,72 +894,6 @@ final class AudioCaptureEngine {
             &devices
         ) == noErr else { return [] }
         return devices
-    }
-
-    // MARK: - Realtime processing (nonisolated; runs on the audio thread)
-
-    /// Converts an input buffer to 16 kHz mono and pushes its samples + RMS
-    /// frames into the lock-guarded accumulator. Static + nonisolated so it
-    /// cannot accidentally capture `@MainActor` state.
-    nonisolated private static func process(
-        buffer: AVAudioPCMBuffer,
-        converter: AVAudioConverter,
-        targetFormat: AVAudioFormat,
-        pooled: PooledConversionBuffer,
-        into rt: RealtimeState
-    ) {
-        let inputFrames = buffer.frameLength
-        guard inputFrames > 0 else { return }
-
-        // Estimate output capacity from the sample-rate ratio (round up).
-        let ratio = targetFormat.sampleRate / buffer.format.sampleRate
-        let outCapacity = AVAudioFrameCount(Double(inputFrames) * ratio) + 16
-
-        // Reuse the session's pooled buffer; fall back to a one-off allocation only if the
-        // system hands us a buffer larger than the pool was sized for (rare, and better a
-        // slow callback than dropped audio).
-        let outBuffer: AVAudioPCMBuffer
-        if let reusable = pooled.buffer, reusable.frameCapacity >= outCapacity {
-            reusable.frameLength = 0
-            outBuffer = reusable
-        } else if let fresh = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: outCapacity) {
-            outBuffer = fresh
-        } else {
-            return
-        }
-
-        var fed = false
-        var convError: NSError?
-        let status = converter.convert(to: outBuffer, error: &convError) { _, outStatus in
-            if fed {
-                outStatus.pointee = .noDataNow
-                return nil
-            }
-            fed = true
-            outStatus.pointee = .haveData
-            return buffer
-        }
-
-        guard status != .error, convError == nil else { return }
-
-        let frames = Int(outBuffer.frameLength)
-        guard frames > 0, let channel = outBuffer.floatChannelData?[0] else { return }
-
-        // Hand the raw 16 kHz mono frames to the accumulator. RMS/VAD are
-        // computed inside under the lock to keep one critical section.
-        rt.append(samples: channel, count: frames)
-    }
-}
-
-// MARK: - PooledConversionBuffer
-
-/// The tap's reusable 16 kHz output buffer. `@unchecked Sendable` is justified the same way
-/// `RealtimeState`'s is: the buffer is touched only inside the tap callback, and AVFAudio
-/// serialises those — one callback at a time, one thread at a time.
-private final class PooledConversionBuffer: @unchecked Sendable {
-    let buffer: AVAudioPCMBuffer?
-    init(format: AVAudioFormat, capacity: AVAudioFrameCount) {
-        buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: capacity)
     }
 }
 

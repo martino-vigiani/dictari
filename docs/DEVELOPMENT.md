@@ -102,7 +102,8 @@ the Mac's language. Text lives in `Resources/Localizable.xcstrings`; Info.plist 
   into the catalog), then add the seven translations. The German UI uses "du".
 - Check layouts without opening the app on screen:
   `DICTARI_SETTINGS_SNAPSHOT=/tmp/de …/Debug/Dictari.app/Contents/MacOS/Dictari -AppleLanguages '(de)'`
-  renders every Settings page to PNG and exits.
+  renders every Settings page, and the states of the pill (`98-pill-…`), to PNG and exits.
+  Set `CFFIXED_USER_HOME` to a throwaway folder as well: without it the pages show, and can save over, your own settings and history.
 
 ## Architecture
 
@@ -122,7 +123,9 @@ Components:
   registered only while there is a session to cancel. The price, deliberately paid: no
   shortcuts made of a bare modifier key (`Shortcut.isRegistrableGlobalHotkey`), and no holding
   back a Return pressed while the transcript is written (the deferred-submit calls are inert
-  stubs). Do not bring back a `CGEventTap`.
+  stubs). Do not bring back a `CGEventTap`. A new shortcut has to be checked against every other one,
+  in every setter here and in Settings; Paste Last Dictation (`PasteLastPolicy`) also refuses ⌘V,
+  which Dictari posts itself.
 - `Audio/AudioCaptureEngine` — `AVAudioEngine` → 16 kHz mono Float32, level stream, VAD auto-stop.
   Class is `@MainActor`, but the tap closure runs on a realtime thread: all realtime state lives in
   one `@unchecked Sendable` `RealtimeState` guarded by `os_unfair_lock`, with tiny critical sections
@@ -130,8 +133,9 @@ Components:
   except with a Bluetooth microphone: an idle input node alone puts the headphones in call quality,
   so nothing holds the input between dictations.
 - `Core/TranscriptionEngine` — the backend protocol (`warmUp` / `transcribe` / `currentModelName`).
-  Two implementations, chosen per `ModelDescriptor.backend` by `AppCoordinator.makeEngine`:
-  `WhisperKitEngine` (CoreML/ANE) and `ParakeetEngine` (FluidAudio, the default model). Switching models
+  Three implementations, chosen per `ModelDescriptor.backend` by `AppCoordinator.makeEngine`:
+  `WhisperKitEngine` (CoreML/ANE), `ParakeetEngine` (FluidAudio, the default model) and `CohereEngine`
+  (FluidAudio, optional, no Russian or Ukrainian). Switching models
   builds a **new** engine instance; engines are never re-warmed in place — `WhisperKitEngine`'s
   `nonisolated(unsafe) pipe` is sound only because of that plus the coordinator's rule of never
   calling `transcribe` before `modelState == .ready`.

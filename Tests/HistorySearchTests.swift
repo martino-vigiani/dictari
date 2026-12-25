@@ -92,6 +92,54 @@ final class HistoryContentRevisionTests: XCTestCase {
         }
     }
 
+    /// "1 hour" has to work while the app stays open, not only at the next launch.
+    func testRetentionAppliesAsTimePasses() async throws {
+        let start = Date(timeIntervalSinceReferenceDate: 1_000_000)
+        try await withHistoryStore { store in
+            let password = historyEntry(text: "password", date: start)
+            store.add(password)
+            store.purge(retentionMinutes: 60, now: start.addingTimeInterval(59 * 60))
+            XCTAssertEqual(store.entries, [password])
+            let revision = store.contentRevision
+            store.purge(retentionMinutes: 0, now: .distantFuture)
+            store.purge(retentionMinutes: 60, now: start.addingTimeInterval(60 * 60))
+            XCTAssertEqual(store.contentRevision, revision, "nothing expired, nothing may redraw")
+
+            store.purge(retentionMinutes: 60, now: start.addingTimeInterval(61 * 60))
+            XCTAssertEqual(store.entries, [])
+        }
+    }
+
+    func testRetentionSparesARecoveredRecordingAndTheEntryBeingCorrected() async throws {
+        let now = Date(timeIntervalSinceReferenceDate: 1_000_000)
+        try await withHistoryStore { store in
+            var recovered = historyEntry(text: "spoken yesterday, recovered now", date: now.addingTimeInterval(-86_400))
+            recovered.storedAt = now
+            let open = historyEntry(text: "being corrected", date: now.addingTimeInterval(-7_200))
+            store.add(recovered)
+            store.add(open)
+            store.entryBeingCorrected = open.id
+
+            store.purge(retentionMinutes: 60, now: now)
+            XCTAssertEqual(Set(store.entries.map(\.id)), [recovered.id, open.id])
+
+            store.entryBeingCorrected = nil
+            store.purge(retentionMinutes: 60, now: now.addingTimeInterval(3_700))
+            XCTAssertEqual(store.entries, [])
+        }
+    }
+
+    func testRetentionTimerExistsOnlyWhenSomethingCanExpire() {
+        XCTAssertNil(HistoryRetentionPolicy.sweepInterval(retentionMinutes: HistoryRetention.forever.minutes))
+        XCTAssertEqual(HistoryRetentionPolicy.sweepInterval(retentionMinutes: HistoryRetention.oneHour.minutes), 300)
+        XCTAssertEqual(HistoryRetentionPolicy.sweepInterval(retentionMinutes: HistoryRetention.oneYear.minutes), 3_600)
+        let timer = HistoryRetentionTimer {}
+        timer.start(retentionMinutes: 60)
+        XCTAssertTrue(timer.isRunning)
+        timer.start(retentionMinutes: 0)
+        XCTAssertFalse(timer.isRunning)
+    }
+
     private func withHistoryStore(_ body: (HistoryStore) throws -> Void) async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

@@ -133,6 +133,22 @@ struct DashboardTimelineTests {
         #expect(all.chartBuckets.reduce(0) { $0 + $1.words } == 60)
     }
 
+    @Test("The streak ignores the chart range and survives the morning")
+    func streakIsIndependentOfTheRange() throws {
+        let now = try date(2026, 9, 20, 8)
+        let entries = try (1...60).map { days in
+            entry(at: try #require(calendar.date(byAdding: .day, value: -days, to: now)), words: 1)
+        }
+        let week = Stats.metrics(from: entries, range: .week, typingWPM: 40, now: now, calendar: calendar)
+        #expect(week.currentStreakDays == 60)
+        #expect(week.longestStreakDays == 60)
+        #expect(week.sessions == 6)
+
+        // Two days without a dictation do end it.
+        let later = try #require(calendar.date(byAdding: .day, value: 1, to: now))
+        #expect(Stats.metrics(from: entries, range: .week, typingWPM: 40, now: later, calendar: calendar).currentStreakDays == 0)
+    }
+
     private func date(
         _ year: Int,
         _ month: Int,

@@ -9,6 +9,22 @@ final class PillGeometryTests: XCTestCase {
     private let horizontalMargin: CGFloat = 12
     private let verticalMargin: CGFloat = 8
 
+    /// Regression: near the top of a display with another one above it, most of the transparent
+    /// panel is on the upper display, and the pill glided up there on success.
+    func testThePillIsOnTheDisplayItsDrawnPartIsOn() {
+        let lower = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let upper = CGRect(x: 0, y: 900, width: 2560, height: 1440)
+        let origin = CGPoint(x: 508, y: 811)
+        let drawn = PillGeometry.visibleRect(size: CGSize(width: 58, height: 28), position: .cursor)
+            .offsetBy(dx: origin.x, dy: origin.y)
+        let panel = CGRect(origin: origin, size: PillGeometry.panelSize)
+        XCTAssertGreaterThan(panel.intersection(upper).height, panel.intersection(lower).height)
+
+        XCTAssertEqual(PillGeometry.screenIndex(for: drawn, frames: [lower, upper]), 0)
+        XCTAssertEqual(PillGeometry.screenIndex(for: drawn, frames: [upper, lower]), 1)
+        XCTAssertNil(PillGeometry.screenIndex(for: drawn, frames: [upper]))
+    }
+
     func testTranscriptAndPanelDimensionsMatchTheGeometryContract() {
         XCTAssertEqual(PillGeometry.transcriptWidth, 290)
         XCTAssertEqual(PillGeometry.expandedTranscriptWidth, 360)
@@ -149,8 +165,7 @@ final class PillGeometryTests: XCTestCase {
                 DictationState.transcribing,
                 .success(.inserted),
                 .success(.pastedUnverified),
-                .success(.submitFailed),
-                .error("failure")
+                .success(.submitFailed)
             ] {
                 XCTAssertEqual(
                     PillGeometry.visibleHeight(
@@ -163,6 +178,12 @@ final class PillGeometryTests: XCTestCase {
                     "fixed height mismatch for \(state) / \(style)"
                 )
             }
+            XCTAssertEqual(
+                PillGeometry.visibleHeight(state: .error("failure"), style: style,
+                                           idleMenuExpanded: false, transcriptExpanded: false),
+                PillGeometry.messageHeight,
+                "a failure needs two lines in German and Russian (\(style))"
+            )
         }
 
         let transcriptState = DictationState.success(.copiedToClipboard)
@@ -419,13 +440,13 @@ final class InsertedTranscriptPolicyTests: XCTestCase {
         let size = PillGeometry.visibleSize(
             state: .success(.inserted), style: .compact, idleMenuExpanded: false,
             transcriptExpanded: false, conversation: .none, insertedTranscript: true,
-            writingVisible: false, writingExpanded: false)
+            writingVisible: false, writingExpanded: false, offer: nil, noSoundYet: false)
         XCTAssertEqual(size, CGSize(width: PillGeometry.transcriptWidth,
                                     height: PillGeometry.collapsedTranscriptHeight))
         let writing = PillGeometry.visibleSize(
             state: .success(.inserted), style: .compact, idleMenuExpanded: false,
             transcriptExpanded: false, conversation: .none, insertedTranscript: true,
-            writingVisible: true, writingExpanded: true)
+            writingVisible: true, writingExpanded: true, offer: nil, noSoundYet: false)
         XCTAssertEqual(writing, CGSize(width: PillGeometry.expandedTranscriptWidth,
                                        height: PillGeometry.expandedTranscriptHeight))
     }

@@ -118,16 +118,27 @@ final class SilentInputDecisionTests: XCTestCase {
         XCTAssertEqual(decide(samples: 6_400, peak: 0.0001), .keepListening)
     }
 
-    func testWiredOrBuiltInInputIsNeverSwitched() {
-        XCTAssertEqual(decide(bluetooth: false, samples: 0, peak: 0), .keepListening)
+    func testWiredOrBuiltInInputIsNeverSwitchedOnlyReported() {
+        XCTAssertEqual(decide(bluetooth: false, samples: 0, peak: 0), .reportSilence)
+        XCTAssertEqual(decide(bluetooth: false, samples: 6_400, peak: 0), .reportSilence)
     }
 
-    func testNoBuiltInMicrophoneKeepsListening() {
-        XCTAssertEqual(decide(builtIn: false, samples: 0, peak: 0), .keepListening)
+    func testNoBuiltInMicrophoneReportsTheSilence() {
+        XCTAssertEqual(decide(builtIn: false, samples: 0, peak: 0), .reportSilence)
     }
 
-    func testFallsBackAtMostOncePerSession() {
-        XCTAssertEqual(decide(fellBack: true, samples: 0, peak: 0), .keepListening)
+    func testFallsBackAtMostOncePerSessionThenReports() {
+        XCTAssertEqual(decide(fellBack: true, samples: 0, peak: 0), .reportSilence)
+    }
+
+    /// Somebody who is still thinking must not be told that the microphone is silent.
+    func testAQuietRoomIsNeverReported() {
+        for bluetooth in [true, false] {
+            for fellBack in [true, false] {
+                XCTAssertEqual(decide(bluetooth: bluetooth, fellBack: fellBack, samples: 6_400, peak: 0.0001),
+                               .keepListening)
+            }
+        }
     }
 }
 
@@ -160,6 +171,73 @@ final class RealtimeInputProbeTests: XCTestCase {
         tone.withUnsafeBufferPointer { state.append(samples: $0.baseAddress!, count: 160) }
         _ = state.cutSegment(vadEnabled: false)
         XCTAssertEqual(state.inputProbe().samples, 160)
+    }
+}
+
+/// Which microphone the next session opens, and when it is worth speaking into.
+final class InputSelectionPolicyTests: XCTestCase {
+
+    private let airPods: UInt32 = 42
+
+    // MARK: DeadInputMemory
+
+    /// Regression: with one AirPod out of the ear, every dictation lost its first two seconds.
+    func testARepeatedlyDeadInputIsSkippedForAWhile() {
+        var memory = DeadInputMemory()
+        XCTAssertFalse(memory.shouldSkip(airPods, at: 1000))
+        memory.noteDead(airPods, at: 1000)
+        XCTAssertFalse(memory.shouldSkip(airPods, at: 1001), "one failure may be a slow wake")
+        memory.noteDead(airPods, at: 1010)
+        XCTAssertTrue(memory.shouldSkip(airPods, at: 1011))
+        XCTAssertFalse(memory.shouldSkip(7, at: 1011), "another input is not affected")
+        XCTAssertFalse(memory.shouldSkip(nil, at: 1011))
+    }
+
+    /// Nothing tells Dictari that the AirPod is back in the ear, so it has to be tried again.
+    func testADeadInputIsTriedAgainAfterTheLifetime() {
+        var memory = DeadInputMemory()
+        memory.noteDead(airPods, at: 1000)
+        memory.noteDead(airPods, at: 1010)
+        XCTAssertTrue(memory.shouldSkip(airPods, at: 1010 + DeadInputMemory.lifetimeSeconds - 1))
+        let retry = 1010 + DeadInputMemory.lifetimeSeconds
+        XCTAssertFalse(memory.shouldSkip(airPods, at: retry))
+        memory.noteDead(airPods, at: retry + 2)
+        XCTAssertTrue(memory.shouldSkip(airPods, at: retry + 3), "still dead: one more failure is enough")
+    }
+
+    func testFailuresOfDifferentInputsDoNotAddUp() {
+        var memory = DeadInputMemory()
+        memory.noteDead(7, at: 1000)
+        memory.noteDead(airPods, at: 1010)
+        XCTAssertFalse(memory.shouldSkip(airPods, at: 1011))
+        XCTAssertFalse(memory.shouldSkip(7, at: 1011))
+    }
+
+    // MARK: InputLiveness
+
+    func testABluetoothInputIsLiveOnlyOnceItDeliversSound() {
+        XCTAssertFalse(InputLiveness.isLive(inputIsBluetooth: true, peakMagnitude: 0, waitIsOver: false))
+        XCTAssertTrue(InputLiveness.isLive(inputIsBluetooth: true, peakMagnitude: 0.0001, waitIsOver: false))
+        XCTAssertTrue(InputLiveness.isLive(inputIsBluetooth: true, peakMagnitude: 0, waitIsOver: true),
+                      "a dead input must not swallow the start cue for good")
+    }
+
+    func testAnyOtherInputIsLiveAtOnce() {
+        XCTAssertTrue(InputLiveness.isLive(inputIsBluetooth: false, peakMagnitude: 0, waitIsOver: false))
+    }
+
+    // MARK: InputBindingDecision
+
+    /// Regression: back on "System Default", dictations kept recording from the previous choice.
+    func testGoingBackToTheSystemDefaultNeedsAFreshEngine() {
+        XCTAssertTrue(InputBindingDecision.needsFreshGraph(boundDevice: 7, wantedDevice: nil))
+    }
+
+    func testAnyOtherChoiceKeepsThePreparedEngine() {
+        XCTAssertFalse(InputBindingDecision.needsFreshGraph(boundDevice: nil, wantedDevice: nil))
+        XCTAssertFalse(InputBindingDecision.needsFreshGraph(boundDevice: nil, wantedDevice: 7))
+        XCTAssertFalse(InputBindingDecision.needsFreshGraph(boundDevice: 7, wantedDevice: 7))
+        XCTAssertFalse(InputBindingDecision.needsFreshGraph(boundDevice: 7, wantedDevice: 8))
     }
 }
 

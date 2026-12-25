@@ -11,8 +11,11 @@ enum PillGeometry {
     static let listeningWidth: CGFloat = 150
     static let expandedListeningWidth: CGFloat = 276
     static let listeningHeight: CGFloat = 40
+    /// Compact, with "No sound yet" between the two buttons. Expanded already has the room.
+    static let noSoundListeningWidth: CGFloat = 204
     static let transcribingWidth: CGFloat = 70
-    static let expandedTranscribingWidth: CGFloat = 144
+    /// Fits "Transcription en cours", the longest of the eight translations.
+    static let expandedTranscribingWidth: CGFloat = 176
     static let insertedWidth: CGFloat = 58
     static let pastedUnverifiedWidth: CGFloat = 74
     static let submitFailedWidth: CGFloat = 124
@@ -25,12 +28,24 @@ enum PillGeometry {
     /// Conversation card with a short transcript: the listening controls over two lines of text.
     static let conversationCompactHeight: CGFloat = 104
     static let errorWidth: CGFloat = 260
+    /// A failure, Undo and Try again: a short sentence, with or without a button. One width for all
+    /// languages, so the longer sentences wrap onto a second line instead of losing their end. One
+    /// height, so a failure only widens when its button appears.
+    static let messageHeight: CGFloat = 36
+    static let offerButtonPadding: CGFloat = 11
     static let horizontalInset: CGFloat = 12
     static let verticalInset: CGFloat = 8
     static let panelSize = CGSize(
         width: expandedTranscriptWidth + horizontalInset * 2,
         height: expandedTranscriptHeight + verticalInset * 2
     )
+
+    static func offerWidth(_ offer: PillOffer) -> CGFloat {
+        switch offer {
+        case .undoDiscard: return 176
+        case .retryTranscription: return 300
+        }
+    }
 
     static func visibleWidth(
         state: DictationState,
@@ -89,8 +104,10 @@ enum PillGeometry {
         case .transcribing where style == .orb:
             return orbWidth
         case .transcribing, .success(.inserted), .success(.pastedUnverified),
-             .success(.submitFailed), .error:
+             .success(.submitFailed):
             return 28
+        case .error:
+            return messageHeight
         case .success(.copiedToClipboard):
             return transcriptExpanded ? expandedTranscriptHeight : collapsedTranscriptHeight
         }
@@ -112,12 +129,17 @@ enum PillGeometry {
         conversation: ConversationPillLayout,
         insertedTranscript: Bool,
         writingVisible: Bool,
-        writingExpanded: Bool
+        writingExpanded: Bool,
+        offer: PillOffer?,
+        noSoundYet: Bool
     ) -> CGSize {
         if writingVisible {
             return CGSize(width: expandedTranscriptWidth,
                           height: writingExpanded ? expandedTranscriptHeight : writingPromptHeight)
         }
+        // Like the other results, it keeps its words in every style, the orb included.
+        if let offer { return CGSize(width: offerWidth(offer), height: messageHeight) }
+        if noSoundYet, style == .compact { return CGSize(width: noSoundListeningWidth, height: listeningHeight) }
         return CGSize(
             width: visibleWidth(state: state, style: style, isExpanded: idleMenuExpanded,
                                 transcriptExpanded: transcriptExpanded, conversation: conversation,
@@ -162,6 +184,12 @@ enum PillGeometry {
         !interactiveScreenRect.contains(mouseLocation)
     }
 
+    /// The display the drawn pill is on. Not the panel's own screen: most of the tall transparent
+    /// panel can hang over a display arranged above, which then claims a pill that is not there.
+    static func screenIndex(for drawn: CGRect, frames: [CGRect]) -> Int? {
+        frames.firstIndex { $0.contains(CGPoint(x: drawn.midX, y: drawn.midY)) }
+    }
+
     /// Keep a visible frame on screen by shifting it, never resizing it. Used when a frozen
     /// "Near Cursor" pill changes size in place instead of jumping back to the pointer.
     static func clamp(_ rect: CGRect, into bounds: CGRect, margin: CGFloat) -> CGRect {
@@ -187,18 +215,28 @@ enum PillCursorFollowPolicy {
         transcriptExpanded: Bool,
         writingVisible: Bool,
         pointerInsidePill: Bool,
-        conversationCardVisible: Bool = false
+        conversationCardVisible: Bool = false,
+        offerVisible: Bool = false
     ) -> Bool {
         // The conversation card carries Copy and a transcript to read; like the copied pill,
         // it must hold still to be reachable.
         if pointerInsidePill || idleMenuExpanded || transcriptExpanded || writingVisible
-            || conversationCardVisible {
+            || conversationCardVisible || offerVisible {
             return false
         }
         switch state {
         case .success, .error: return false
         case .idle, .listening, .transcribing, .cancelled: return true
         }
+    }
+}
+
+/// "No sound yet": the microphone was opened and has delivered nothing but exact zeros. Found out
+/// only at the end, that is a dictation nobody can get back.
+enum NoSoundYetPolicy {
+    /// Not in a conversation, whose pill has its own layouts and is meant to sit through silence.
+    static func shows(state: DictationState, conversationActive: Bool, inputIsSilent: Bool) -> Bool {
+        inputIsSilent && state == .listening && !conversationActive
     }
 }
 

@@ -30,6 +30,11 @@ final class VocabularyStore {
     private(set) var persistenceError: String?
     private(set) var loadWarning: String?
     @ObservationIgnored private var savingBlocked = false
+    @ObservationIgnored private var isOrdinaryWord: (@MainActor (String) -> Bool)?
+    /// Kept from one rebuild to the next, so a word already known to be ordinary stays protected
+    /// while the dictionaries are asked about a new term.
+    @ObservationIgnored private var ordinaryWords: Set<String> = []
+    @ObservationIgnored private(set) var ordinaryWordLookup: Task<Void, Never>?
 
     struct ImportSummary {
         let added: Int
@@ -160,6 +165,37 @@ final class VocabularyStore {
         self.init(url: nil)
         self.terms = terms
         corrector = VocabularyCorrector(terms: terms)
+    }
+
+    // MARK: - Ordinary words
+
+    /// Stops the corrector from turning real words into similar terms ("la marca" → "la Marco").
+    /// The app passes `SpellingLexicon.isKnownWord` once, after launch: the spell checker loads
+    /// its dictionaries on first use and startup must not wait for that.
+    func protectOrdinaryWords(_ isOrdinaryWord: @escaping @MainActor (String) -> Bool) {
+        self.isOrdinaryWord = isOrdinaryWord
+        lookUpOrdinaryWords()
+    }
+
+    private func lookUpOrdinaryWords() {
+        ordinaryWordLookup?.cancel()
+        guard let isOrdinaryWord else { return }
+        let terms = terms
+        ordinaryWordLookup = Task(priority: .utility) { [weak self] in
+            var found: Set<String> = []
+            for term in terms where term.enabled {
+                for word in VocabularyCorrector.fuzzyNeighbours(of: term) {
+                    guard !Task.isCancelled else { return }
+                    if isOrdinaryWord(word) { found.insert(word) }
+                    // About a millisecond per word the first time, and the main actor also has a
+                    // dictation to serve.
+                    await Task.yield()
+                }
+            }
+            guard let self, !Task.isCancelled, found != self.ordinaryWords else { return }
+            self.ordinaryWords = found
+            self.corrector = VocabularyCorrector(terms: terms, ordinaryWords: found)
+        }
     }
 
     // MARK: - Mutations
@@ -325,7 +361,8 @@ final class VocabularyStore {
     }
 
     private func commit() {
-        corrector = VocabularyCorrector(terms: terms)
+        corrector = VocabularyCorrector(terms: terms, ordinaryWords: ordinaryWords)
+        lookUpOrdinaryWords()
         save()
     }
 

@@ -166,6 +166,97 @@ final class VocabularyTests: XCTestCase {
         XCTAssertEqual(c.correct("a bezier curve"), "a Bézier curve")
     }
 
+    /// "IPhone" is as wrong as "Iphone": a term with its own capitals is written as stored.
+    func testATermWithInnerCapitalsIsNeverRecapitalised() {
+        let c = corrector(VocabularyTerm(text: "iPhone", alternatives: ["ifon"]), VocabularyTerm(text: "eBay"))
+        XCTAssertEqual(c.correct("Il mio Iphone. Ifon vecchio su Ebay"), "Il mio iPhone. iPhone vecchio su eBay")
+    }
+
+    // MARK: - Terms with symbols
+
+    func testSymbolsOfATermAreNotDuplicatedNorGivenToOtherWords() {
+        let cpp = VocabularyTerm(text: "C++", alternatives: ["c plus plus"])
+        let cases: [(VocabularyTerm, String, String)] = [
+            (cpp, "Il codice C++ è veloce e c'è tempo.", "Il codice C++ è veloce e c'è tempo."),
+            (cpp, "uso c++ e c plus plus, c’era C", "uso C++ e C++, c’era C"),
+            (VocabularyTerm(text: "C#"), "I write C# and C code.", "I write C# and C code."),
+            (VocabularyTerm(text: ".NET"), "Usiamo .net e the net result.", "Usiamo .NET e the net result."),
+            (VocabularyTerm(text: ".NET", alternatives: ["net"]), "uso .NET e net", "uso .NET e .NET"),
+            (VocabularyTerm(text: ".NET", alternatives: ["net"]), "scrivi a info@sample.net (.net)",
+             "scrivi a info@sample.net (.NET)"),
+            (VocabularyTerm(text: "Yahoo!"), "Apri Yahoo! e yahoo", "Apri Yahoo! e Yahoo!"),
+            (VocabularyTerm(text: "Acme Inc."), "Acme Inc. e acme inc", "Acme Inc. e Acme Inc."),
+            (VocabularyTerm(text: "C"), "c'è il c", "c'è il C"),
+            // A "Heard as" copied with its full stop does not eat the one of the sentence.
+            (VocabularyTerm(text: "Martino", alternatives: ["Martina."]), "Sono Martina. Ciao", "Sono Martino. Ciao"),
+            (VocabularyTerm(text: "dotnet", alternatives: [".net"]), "uso .net qui", "uso dotnet qui"),
+        ]
+        for (term, input, expected) in cases {
+            let c = corrector(term)
+            XCTAssertEqual(c.correct(input), expected, term.text)
+            XCTAssertEqual(c.correct(expected), expected, "\(term.text): a second pass changed the text")
+        }
+    }
+
+    func testTermsThatDifferOnlyBySymbolsKeepTheirOwn() {
+        let c = corrector(VocabularyTerm(text: "C++"), VocabularyTerm(text: "C#"), VocabularyTerm(text: "C"))
+        XCTAssertEqual(c.correct("c# e c++ e c"), "C# e C++ e C")
+    }
+
+    func testUncertainWordsKeepTheirPlaceAroundSymbols() {
+        let words = [("uso", 0.9), ("c++", 0.3), ("con", 0.9), (".net", 0.3), ("sempre", 0.3)]
+        let output = TranscriptionOutput(
+            text: words.map(\.0).joined(separator: " "),
+            words: words.map { TranscribedWord(text: $0.0, confidence: Float($0.1)) }
+        )
+        let result = corrector(VocabularyTerm(text: "C++"), VocabularyTerm(text: ".NET")).correct(output)
+        XCTAssertEqual(result.text, "uso C++ con .NET sempre")
+        XCTAssertEqual(result.uncertainWords.map(\.text), ["C++", ".NET", "sempre"])
+    }
+
+    func testMatchesTheTermsOwnInnerPunctuation() {
+        XCTAssertEqual(corrector(VocabularyTerm(text: "L'Oréal")).correct("Compra l'oreal, l’oreal"),
+                       "Compra L'Oréal, L'Oréal")
+        let node = corrector(VocabularyTerm(text: "Node.js", alternatives: ["nod.js"]))
+        XCTAssertEqual(node.correct("usa node.js o nod.js"), "usa Node.js o Node.js")
+        XCTAssertEqual(node.correct("un node. Js dopo"), "un node. Js dopo")
+    }
+
+    // MARK: - Ordinary words
+
+    func testAnOrdinaryWordIsNotRewrittenIntoASimilarTerm() {
+        let marco = VocabularyTerm(text: "Marco")
+        let c = VocabularyCorrector(terms: [marco, martino], ordinaryWords: ["marca"])
+        XCTAssertEqual(c.correct("La marca del telefono, sono Martina"), "La marca del telefono, sono Martino")
+        // "Heard as" is the user's word against the dictionary's.
+        let forced = VocabularyTerm(text: "Marco", alternatives: ["marca"])
+        XCTAssertEqual(VocabularyCorrector(terms: [forced], ordinaryWords: ["marca"]).correct("la marca"), "la Marco")
+    }
+
+    /// What the store asks the dictionaries about must cover what the fuzzy rule would rewrite.
+    func testFuzzyNeighboursCoverTheRule() {
+        let rosa = VocabularyTerm(text: "Rosa")
+        let neighbours = VocabularyCorrector.fuzzyNeighbours(of: rosa)
+        for word in ["rose", "roso", "rosso", "rossa", "resa"] {
+            XCTAssertEqual(corrector(rosa).correct(word), "Rosa", word)
+            XCTAssertTrue(neighbours.contains(word), word)
+        }
+        XCTAssertFalse(neighbours.contains("rosa"))
+        XCTAssertTrue(VocabularyCorrector.fuzzyNeighbours(of: VocabularyTerm(text: "Ada")).isEmpty)
+    }
+
+    @MainActor
+    func testTheStoreProtectsOrdinaryWordsOfNewTermsToo() async {
+        let store = VocabularyStore(terms: [VocabularyTerm(text: "Marco")])
+        XCTAssertEqual(store.corrector.correct("la marca, la lana"), "la Marco, la lana")
+        store.protectOrdinaryWords { ["marca", "lana"].contains($0) }
+        await store.ordinaryWordLookup?.value
+        XCTAssertEqual(store.corrector.correct("la marca, la lana"), "la marca, la lana")
+        store.add(VocabularyTerm(text: "Lena"))
+        await store.ordinaryWordLookup?.value
+        XCTAssertEqual(store.corrector.correct("la marca, la lana, lene"), "la marca, la lana, Lena")
+    }
+
     // MARK: - Multi-word phrases
 
     func testCorrectsAMultiWordPhrase() {

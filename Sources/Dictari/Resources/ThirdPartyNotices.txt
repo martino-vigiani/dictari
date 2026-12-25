@@ -14,7 +14,7 @@ Copyright (c) 2024 argmax, inc.
 https://github.com/argmaxinc/WhisperKit
 License: MIT (text below)
 
-FluidAudio 0.17.7, FastClusterWrapper and MachTaskSelfWrapper
+FluidAudio 0.18.8, FastClusterWrapper and MachTaskSelfWrapper
 https://github.com/FluidInference/FluidAudio
 License: Apache License 2.0 (text below)
 
@@ -47,7 +47,7 @@ Copyright 2020 Apple Inc. and the Swift project authors
 https://github.com/apple/swift-argument-parser
 License: Apache License 2.0 with Runtime Library Exception (text below)
 
-Sparkle 2.10.0 (automatic updates)
+Sparkle 2.11.1 (automatic updates)
 Copyright (c) 2006-2013 Andy Matuschak, and the other holders listed in the
 Sparkle license below
 https://github.com/sparkle-project/Sparkle
@@ -90,6 +90,16 @@ Moondream post-trained NVIDIA's weights; FluidInference changed the format for
 Apple Core ML and provides an int8 compiled encoder. Dictari does not claim
 endorsement by NVIDIA, Moondream or FluidInference. The CC BY 4.0 attribution
 and license apply to the model weights.
+
+Cohere Transcribe 2.0 Nano model weights (optional download)
+Creators: Cohere and Cohere Labs
+Source: https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano
+License: Apache License 2.0 (text below)
+
+Dictari downloads the Core ML conversion published by FluidInference at:
+https://huggingface.co/FluidInference/cohere-transcribe-2.0-nano-coreml
+The conversion changes the model format for Apple Core ML and stores the
+weights as int8. Dictari does not claim endorsement by Cohere or FluidInference.
 
 LS-EEND speaker diarization model (meeting transcription, optional download)
 Creators: Di Liang and Xiaofei Li (Westlake University)
@@ -176,7 +186,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-LICENSE — SPARKLE 2.10.0 AND BUNDLED COMPONENTS
+LICENSE — SPARKLE 2.11.1 AND BUNDLED COMPONENTS
 
 Copyright (c) 2006-2013 Andy Matuschak.
 Copyright (c) 2009-2013 Elgato Systems GmbH.

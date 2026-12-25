@@ -68,7 +68,10 @@ struct WaveformView: View {
         // Layout: bars are laid out centered as a group, each centered vertically (mirrored).
         let barWidth = Metrics.waveformBarWidth
         let gap = Metrics.waveformBarGap
-        let totalWidth = CGFloat(barCount) * barWidth + CGFloat(barCount - 1) * gap
+        // The pill is narrower than all the bars together. Drop the oldest: centring the whole
+        // group cut both ends, and the bars lost on the right were the voice of this instant.
+        let visible = min(barCount, max(1, Int((size.width + gap) / (barWidth + gap))))
+        let totalWidth = CGFloat(visible) * barWidth + CGFloat(visible - 1) * gap
         let startX = (size.width - totalWidth) / 2
         let centerY = size.height / 2
         let radius = Metrics.waveformBarRadius
@@ -76,9 +79,9 @@ struct WaveformView: View {
 
         // A single Path accumulates every rounded bar; one fill call submits them all.
         var path = Path()
-        for index in 0..<barCount {
-            let h = store.heights[index]
-            let x = startX + CGFloat(index) * (barWidth + gap)
+        for position in 0..<visible {
+            let h = store.heights[barCount - visible + position]
+            let x = startX + CGFloat(position) * (barWidth + gap)
             let rect = CGRect(x: x,
                               y: centerY - h / 2,
                               width: barWidth,

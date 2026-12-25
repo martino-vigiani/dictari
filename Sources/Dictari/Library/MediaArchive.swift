@@ -53,6 +53,9 @@ struct MediaDocument: Codable, Identifiable, Sendable {
     let language: String
     var status = "Preparing"
     var segments: [MediaSegment] = []
+    /// True from the start of a file import until the file has been read to its end; nil for
+    /// everything else, older archives included.
+    var isPartial: Bool?
 
     var canAnalyzeSpeakers: Bool { status == "Completed" && segments.contains { $0.source == "App audio" } }
 
@@ -77,7 +80,11 @@ struct MediaDocument: Codable, Identifiable, Sendable {
     /// `status` is persisted and compared in logic ("Completed", "No audio", …), so it stays
     /// English on disk. This maps the known values for display; anything else shows as stored.
     var displayStatus: String {
-        switch status {
+        // Every interrupted status says "audio saved", which here is only the part that was read.
+        if isPartial == true, status.hasPrefix("Interrupted"), !segments.isEmpty {
+            return String(localized: "Only part of the file was read", comment: "Media transcript status")
+        }
+        return switch status {
         case "Preparing": String(localized: "Preparing", comment: "Media transcript status")
         case "Transcribing": String(localized: "Transcribing", comment: "Media transcript status")
         case "Recording and transcribing": String(localized: "Recording and transcribing", comment: "Media transcript status")

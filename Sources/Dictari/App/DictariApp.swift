@@ -176,6 +176,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     settings: coordinator.settings,
                     history: coordinator.history
                 )
+                // Vocabulary writes at once, but on a queue the process would not wait for.
+                await coordinator.vocabulary.waitForPendingSaves()
                 sender.reply(toApplicationShouldTerminate: true)
             } catch {
                 isFlushingForTermination = false

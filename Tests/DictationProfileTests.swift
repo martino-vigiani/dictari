@@ -50,7 +50,7 @@ final class DictationProfileTests: XCTestCase {
         XCTAssertEqual(settings.dictationPreferences(for: nil).format("keepCase"), "keepCase")
         settings.autoCapitalize = true
         settings.trailingSpace = true
-        XCTAssertEqual(settings.dictationPreferences(for: nil).format("keepCase"), "KeepCase ")
+        XCTAssertEqual(settings.dictationPreferences(for: nil).format("keep Case"), "Keep Case ")
     }
 
     func testOldSettingsDecodeAndNewSettingsRoundTrip() throws {

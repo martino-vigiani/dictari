@@ -32,11 +32,21 @@ enum PermissionIssue: String, Identifiable, Sendable, CaseIterable {
     var detail: String {
         switch self {
         case .accessibility:
-            return String(localized: "Without it dictated text cannot be inserted into other apps.",
-                          comment: "Why Accessibility permission is needed")
+            let reason = String(localized: "Without it dictated text cannot be inserted into other apps.",
+                                comment: "Why Accessibility permission is needed")
+            return [reason, Self.accessibilityPaneName].compactMap { $0 }.joined(separator: " ")
         case .microphone:
             return String(localized: "Without it Dictari cannot hear you.", comment: "Why Microphone permission is needed")
         }
+    }
+
+    /// macOS 27.3 renamed the pane, and its "Accessibility" entry now lists only assistive apps:
+    /// someone looking for the old name ends up in the wrong place. Quoted exactly as System
+    /// Settings writes it in each language. nil where the old name is still right.
+    static var accessibilityPaneName: String? {
+        guard #available(macOS 27.3, *) else { return nil }
+        return String(localized: "In System Settings it is called \u{201C}System & App Protection Override\u{201D}.",
+                      comment: "Permission: the quoted text is the exact name of the pane in System Settings, macOS 27.3 and later")
     }
 
     /// Deep link to the exact pane, so the fix is one click rather than a hunt.

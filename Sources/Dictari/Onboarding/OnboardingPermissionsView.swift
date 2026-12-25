@@ -99,7 +99,8 @@ struct OnboardingPermissionsView: View {
         PermissionRow(
             icon: "keyboard",
             title: Strings.accessibilityTitle,
-            reason: Strings.accessibilityReason,
+            reason: [Strings.accessibilityReason, accessibilityGranted ? nil : PermissionIssue.accessibilityPaneName]
+                .compactMap { $0 }.joined(separator: " "),
             state: state(granted: accessibilityGranted),
             actionTitle: accessibilityRequested ? Strings.openSettings : Strings.allow
         ) {

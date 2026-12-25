@@ -34,13 +34,16 @@ packages:
     exactVersion: 0.18.0
   FluidAudio:
     url: https://github.com/FluidInference/FluidAudio
-    exactVersion: 0.17.7
+    exactVersion: 0.18.8
+    # Off: TTS, whose pronunciation files come from espeak-ng (GPL) and would ship inside the app,
+    # and the text-normalization engine. Dictari uses neither.
+    traits: [Diarizer]
   SwiftTransformers:
     url: https://github.com/huggingface/swift-transformers.git
     exactVersion: 1.1.9
   Sparkle:
     url: https://github.com/sparkle-project/Sparkle
-    exactVersion: 2.10.0
+    exactVersion: 2.11.1
 targets:
   Dictari:
     type: application
@@ -98,8 +101,10 @@ targets:
       - path: Sources/Dictari/Core/Models.swift
       - path: Sources/Dictari/Core/SpokenLanguages.swift
       - path: Sources/Dictari/Core/ConversationPolicy.swift
+      - path: Sources/Dictari/Core/PasteLastPolicy.swift
       - path: Sources/Dictari/MenuBar/MenuBarPresentation.swift
       - path: Sources/Dictari/Pill/PillGeometry.swift
+      - path: Sources/Dictari/Pill/PillOffer.swift
       - path: Sources/Dictari/Pill/PillHostingView.swift
       - path: Sources/Dictari/Pill/PillWindowRecovery.swift
       - path: Sources/Dictari/Core/LevelBuffer.swift
@@ -123,6 +128,7 @@ targets:
       - path: Sources/Dictari/Core/LiveTyping.swift
       - path: Sources/Dictari/Transcription/WhisperKitEngine.swift
       - path: Sources/Dictari/Transcription/ParakeetEngine.swift
+      - path: Sources/Dictari/Transcription/CohereEngine.swift
       - path: Sources/Dictari/Transcription/ChunkedStreamingSession.swift
       - path: Sources/Dictari/Transcription/BackgroundTranscriptionSession.swift
       - path: Sources/Dictari/Vocabulary/VocabularyCorrector.swift
@@ -141,6 +147,16 @@ targets:
       - path: Sources/Dictari/Audio/AudioRouteChangePolicy.swift
       - path: Sources/Dictari/Agents/AgentProposalStore.swift
       - path: Sources/Dictari/Agents/LocalMCPServer.swift
+      - path: Sources/Dictari/Onboarding/OnboardingModelStatus.swift
+      - path: Sources/Dictari/Audio/CaptureConverter.swift
+      - path: Sources/Dictari/Hotkey/KeyboardLayout.swift
+      - path: Sources/Dictari/Writing/DictationText.swift
+      - path: Sources/Dictari/Core/HistoryRetention.swift
+      - path: Sources/Dictari/Vocabulary/VocabularyDraft.swift
+      - path: Sources/Dictari/Agents/LocalMCPService.swift
+      - path: Sources/Dictari/Agents/MCPArguments.swift
+      - path: Sources/Dictari/Agents/MCPToolCatalog.swift
+      - path: Sources/Dictari/Agents/MishearingReport.swift
     dependencies:
       - package: WhisperKit
       - package: FluidAudio

@@ -110,8 +110,11 @@ enum SettingsSearchCatalog {
         add("dictation.conversation", "Conversation Mode", .dictation, card: "Shortcut",
             "Keeps listening: each pause pastes what you said.",
             .init("conversazione, modalità conversazione; conversation, ascolto continuo, continuous, sempre in ascolto, keep listening, chat, pausa, dettatura continua, scorciatoia", comment: "Hidden search synonyms, comma-separated (text before ; ranks higher). Use words people type in your language."))
+        add("dictation.pasteLast", "Paste Last Dictation", .dictation, card: "Shortcut",
+            "Pastes your last dictation again where your cursor is.",
+            .init("incolla ultima dettatura, ultima dettatura; paste last dictation, paste again, incolla di nuovo, reincolla, ripeti, repeat, last transcript, ultima trascrizione, ctrl cmd v, scorciatoia", comment: "Hidden search synonyms, comma-separated (text before ; ranks higher). Use words people type in your language."))
         add("dictation.cancel", "Cancel Dictation", .dictation, card: "Shortcut",
-            "Throws away the recording without writing anything.",
+            "Throws away the recording. The pill offers Undo if it was longer than 5 seconds.",
             .init("annulla, annulla dettatura, scarta, esc, escape, cancel, interrompi, scorciatoia, tasto", comment: "Hidden search synonyms, comma-separated (text before ; ranks higher). Use words people type in your language."))
         add("dictation.spokenLanguages", "Languages I speak", .dictation, card: "Language",
             "Auto-detect chooses only among these. The first is your main language.",
@@ -327,6 +330,9 @@ enum SettingsSearchCatalog {
         add("models.parakeet-ultra", "Accurate", .models, card: "Transcription Model",
             "Parakeet Ultra · 25 European languages · slightly more accurate, larger download",
             .init("parakeet ultra, ultra, accurato, preciso, precisione, più preciso, qualità, accurate, modello, lingue europee", comment: "Hidden search synonyms, comma-separated (text before ; ranks higher). Use words people type in your language."))
+        add("models.cohere-nano", "Most accurate", .models, card: "Transcription Model",
+            "Cohere Nano · fewest errors, even with English terms in other languages · slower, especially on long dictations · no Russian or Ukrainian",
+            .init("cohere, cohere nano, nano, transcribe, il più preciso, massima precisione, meno errori, qualità, most accurate, modello, termini inglesi", comment: "Hidden search synonyms, comma-separated (text before ; ranks higher). Use words people type in your language."))
         add("models.base", "Light", .models, card: "Transcription Model",
             "Whisper Base · smaller download, lower accuracy",
             .init("whisper base, leggero, piccolo, small, modello", comment: "Hidden search synonyms, comma-separated (text before ; ranks higher). Use words people type in your language."))

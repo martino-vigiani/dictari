@@ -105,7 +105,7 @@ struct SoundSettingsView: View {
                     .frame(width: 200)
                     .accessibilityLabel("Microphone")
                 }
-                .onChange(of: settings.data.inputDeviceUID) { app.applySettings() }
+                .onChange(of: settings.data.inputDeviceUID) { app.microphoneChoiceDidChange() }
                 .settingsSearchAnchor("sound.inputDevice")
             }
             .task { deviceList.refresh() }

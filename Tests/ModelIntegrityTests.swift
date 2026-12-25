@@ -131,6 +131,61 @@ final class ModelIntegrityTests: XCTestCase {
         )
     }
 
+    /// Regression: quitting during the 1.3 GB of encoder weights left a folder whose only bundle
+    /// already carried its `coremldata.bin`, and Settings offered it with a "Use" button.
+    func testWhisperModelCountsAsDownloadedOnlyWithEveryListedFileAtItsSize() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let variant = "openai_whisper-large-v3-v20240930_turbo"
+        let files = try XCTUnwrap(bundledManifest().models[variant]).files
+        let folder = ModelFiles.whisperKitDirectory(forVariant: variant, modelsRoot: root)
+        func place(_ path: String, bytes: Int64) throws {
+            let url = folder.appendingPathComponent(path)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            XCTAssertTrue(FileManager.default.createFile(atPath: url.path, contents: nil))
+            // Sparse: the size is there, the gigabytes are not.
+            let handle = try FileHandle(forWritingTo: url)
+            try handle.truncate(atOffset: UInt64(bytes))
+            try handle.close()
+        }
+        let weights = try XCTUnwrap(files.firstIndex { $0.path == "AudioEncoder.mlmodelc/weights/weight.bin" })
+        for file in files[..<weights] { try place(file.path, bytes: file.size) }
+        try place(".dictari-partial-test", bytes: files[weights].size - 1)
+
+        XCTAssertFalse(ModelFiles.isDownloaded(variant, in: root))
+
+        for file in files[weights...] { try place(file.path, bytes: file.size) }
+        XCTAssertTrue(ModelFiles.isDownloaded(variant, in: root))
+
+        try place(files[weights].path, bytes: files[weights].size - 1)
+        XCTAssertFalse(ModelFiles.isDownloaded(variant, in: root), "A short file is not a finished one")
+    }
+
+    func testModelFolderWithoutAManifestListFallsBackToTheCoreMLMarker() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let bundle = folder.appendingPathComponent("AudioEncoder.mlmodelc")
+        try FileManager.default.createDirectory(at: bundle, withIntermediateDirectories: true)
+        XCTAssertFalse(ModelFiles.isComplete(folder, files: nil))
+        try Data().write(to: bundle.appendingPathComponent("coremldata.bin"))
+        XCTAssertTrue(ModelFiles.isComplete(folder, files: nil))
+    }
+
+    /// The engines hand over only the text of an integrity error. One that is not recognised as
+    /// damage keeps the folder, and every Retry then stops at the same file.
+    func testEveryDamagedFolderErrorIsRecognisedOnceWrappedByAnEngine() throws {
+        let model = try XCTUnwrap(ModelDescriptor.curated.first)
+        let errors: [ModelIntegrityError] = [
+            .missingFile(path: "a"), .sizeMismatch(path: "a", expected: 2, actual: 1),
+            .checksumMismatch(path: "a", expected: "x", actual: "y"),
+            .symbolicLink(path: "a"), .unexpectedFile(path: "a")
+        ]
+        for error in errors {
+            let wrapped = TranscriptionError.modelUnavailable(error.localizedDescription)
+            XCTAssertEqual(ModelDownloadFailure(model: model, error: wrapped).kind, .corruptFiles, "\(error)")
+        }
+    }
+
     /// Regression: Direct used FluidAudio's shared cache, which other apps also write to.
     func testParakeetDirectoryIsOwnedByDictariNotFluidAudioSharedCache() {
         let directory = ModelFiles.parakeetDirectory.standardizedFileURL.path

@@ -5,6 +5,7 @@ struct MenuBarPresentation: Equatable, Sendable {
         case status
         case primary
         case copy
+        case paste
         case profile
         case settings
         case updates
@@ -26,6 +27,8 @@ struct MenuBarPresentation: Equatable, Sendable {
         var activeProfileID: String
         var activeProfileName: String
         var transcript: String
+        /// Paste Last Dictation's shortcut, when one is armed.
+        var pasteShortcut: String?
         var updatesVisible: Bool
         var updatesEnabled: Bool
     }
@@ -44,6 +47,12 @@ struct MenuBarPresentation: Equatable, Sendable {
         let isEnabled: Bool
     }
 
+    /// Pastes `copy.fullText`, so it has no text of its own.
+    struct Paste: Equatable, Sendable {
+        let isEnabled: Bool
+        let shortcut: String?
+    }
+
     struct Profile: Equatable, Sendable {
         let id: String
         let title: String
@@ -53,6 +62,7 @@ struct MenuBarPresentation: Equatable, Sendable {
     let status: String?
     let primary: Primary
     let copy: Copy
+    let paste: Paste
     let profileTitle: String
     let profiles: [Profile]
     let builtInProfileCount: Int
@@ -62,7 +72,7 @@ struct MenuBarPresentation: Equatable, Sendable {
     var visibleItemOrder: [ItemID] {
         var items: [ItemID] = []
         if status != nil { items.append(.status) }
-        items += [.primary, .copy, .profile, .settings]
+        items += [.primary, .copy, .paste, .profile, .settings]
         if updatesVisible { items.append(.updates) }
         items.append(.quit)
         return items
@@ -115,6 +125,10 @@ struct MenuBarPresentation: Equatable, Sendable {
             status: actionableStatus(for: input),
             primary: primary,
             copy: copy,
+            paste: Paste(
+                isEnabled: PasteLastPolicy.isAvailable(state: input.dictationState, text: input.transcript),
+                shortcut: input.pasteShortcut
+            ),
             profileTitle: String(localized: "Profile: \(compactPreview(input.activeProfileName, limit: 28))",
                                   comment: "Menu bar item; the argument is the active dictation profile name"),
             profiles: profiles,

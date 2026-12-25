@@ -29,6 +29,27 @@ final class AccidentalSessionTests: XCTestCase {
             duration: 3, peak: 0.02, speechLevel: 0.01, minimumSpeechLevel: normal))
     }
 
+    /// Regression: a tap too short for the engine became an error and a recording no Retry could use.
+    func testATapShorterThanTheEngineAcceptsIsAccidental() {
+        func isAccidental(duration: Double, samples: Int, minimum: Int) -> Bool {
+            AccidentalSession.isAccidental(duration: duration, peak: 0.1, speechLevel: 0.5, minimumSpeechLevel: normal,
+                                           sampleCount: samples, minimumSamples: minimum)
+        }
+        XCTAssertTrue(isAccidental(duration: 0.38, samples: 4_500, minimum: 4_800))
+        XCTAssertFalse(isAccidental(duration: 0.38, samples: 5_600, minimum: 4_800))
+        XCTAssertFalse(isAccidental(duration: 0.38, samples: 4_500, minimum: 0), "Whisper has no such minimum")
+        XCTAssertFalse(isAccidental(duration: 3, samples: 4_500, minimum: 4_800), "A long session is no tap")
+    }
+
+    /// Regression: a phrase spoken before the headphones' microphone woke up vanished silently.
+    func testAShortPhraseIntoASleepingMicrophoneIsReported() {
+        XCTAssertFalse(AccidentalSession.isAccidental(
+            duration: 1, peak: 0, speechLevel: 0, minimumSpeechLevel: normal,
+            sampleCount: 16_000, minimumSamples: 4_800, inputDelivered: false))
+        XCTAssertTrue(AccidentalSession.isAccidental(
+            duration: 0.2, peak: 0, speechLevel: 0, minimumSpeechLevel: normal, inputDelivered: false))
+    }
+
     func testEmptyTranscriptIsAccidentalOnlyWhenShort() {
         XCTAssertTrue(AccidentalSession.isAccidental(duration: 1.0, transcriptIsEmpty: true))
         XCTAssertFalse(AccidentalSession.isAccidental(duration: 4.0, transcriptIsEmpty: true))

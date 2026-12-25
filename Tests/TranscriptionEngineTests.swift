@@ -128,6 +128,13 @@ final class TranscriptionEngineTests: XCTestCase {
         }
     }
 
+    /// FluidAudio decides what a complete Parakeet folder is. If an update asks for a file our
+    /// manifest does not install, Settings would offer to download a model that is working.
+    func testTheInstalledModelCountsAsDownloaded() async throws {
+        _ = try await loadedEngine()
+        XCTAssertTrue(ModelFiles.isDownloaded(ModelDescriptor.descriptor(for: "parakeet-v3")))
+    }
+
     func testWarmUpIsIdempotent() async throws {
         let engine = try await loadedEngine()
         // A second warm-up on an already-loaded engine must return promptly and not reload.
