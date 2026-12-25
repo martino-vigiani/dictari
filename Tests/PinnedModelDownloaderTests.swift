@@ -205,6 +205,87 @@ final class PinnedModelDownloaderTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: stale.path))
     }
 
+    // MARK: - Resuming an interrupted transfer
+
+    /// Regression: a dropped connection threw away everything received so far, up to 1.3 GB.
+    func testRetryAfterADroppedConnectionFetchesOnlyTheMissingBytes() async throws {
+        try write(graph, to: "Model.mlmodelc/coremldata.bin")
+        let dropping = FakeFetcher(bodies: ["weights.bin": weights], dropAfter: 9)
+        do {
+            try await install(dropping)
+            XCTFail("the dropped connection must surface")
+        } catch {
+            XCTAssertEqual((error as? URLError)?.code, .networkConnectionLost)
+        }
+        XCTAssertEqual(partialFiles().count, 1)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file("weights.bin").path))
+
+        let progress = ProgressRecorder()
+        let retry = FakeFetcher(bodies: ["weights.bin": weights])
+        try await install(retry, progress: { progress.append($0) })
+
+        XCTAssertEqual(retry.offsets, [9])
+        XCTAssertEqual(try Data(contentsOf: file("weights.bin")), weights)
+        XCTAssertEqual(progress.values, progress.values.sorted())
+        XCTAssertEqual(partialFiles(), [])
+    }
+
+    func testDamagedPartialFileIsReplacedByACompleteTransfer() async throws {
+        try write(graph, to: "Model.mlmodelc/coremldata.bin")
+        try write(Data("XXXXX".utf8), to: ModelFiles.partialFilePrefix + sha256(weights))
+        let fetcher = FakeFetcher(bodies: ["weights.bin": weights])
+
+        try await install(fetcher)
+
+        XCTAssertEqual(fetcher.offsets, [5, 0])
+        XCTAssertEqual(try Data(contentsOf: file("weights.bin")), weights)
+        XCTAssertEqual(partialFiles(), [])
+    }
+
+    func testServerThatIgnoresTheRangeGetsACompleteRequest() async throws {
+        try write(graph, to: "Model.mlmodelc/coremldata.bin")
+        try write(weights.prefix(5), to: ModelFiles.partialFilePrefix + sha256(weights))
+        let fetcher = FakeFetcher(bodies: ["weights.bin": weights], honoursRange: false)
+
+        try await install(fetcher)
+
+        XCTAssertEqual(fetcher.offsets, [5, 0])
+        XCTAssertEqual(try Data(contentsOf: file("weights.bin")), weights)
+    }
+
+    func testOnlyAMatchingPartialResponseContinuesATransfer() {
+        func accepts(_ status: Int, _ range: String?, _ offset: Int64) -> Bool {
+            StreamingFetchDelegate.accepts(status: status, contentRange: range, offset: offset)
+        }
+        XCTAssertTrue(accepts(200, nil, 0))
+        XCTAssertFalse(accepts(206, "bytes 0-9/10", 0))
+        XCTAssertTrue(accepts(206, "bytes 5-9/10", 5))
+        XCTAssertFalse(accepts(206, "bytes 50-99/100", 5))
+        XCTAssertFalse(accepts(206, nil, 5))
+        XCTAssertFalse(accepts(200, nil, 5))
+    }
+
+    func testAnInterruptedDownloadDoesNotPassForAnInstalledModel() throws {
+        func complete() throws -> Bool {
+            try ModelFiles.hasEveryListedFile(modelID: modelID, directory: directory, manifestData: manifest())
+        }
+        try write(graph, to: "Model.mlmodelc/coremldata.bin")
+        XCTAssertFalse(try complete())
+        try write(weights.prefix(4), to: "weights.bin")
+        XCTAssertFalse(try complete())
+        try write(weights, to: "weights.bin")
+        XCTAssertTrue(try complete())
+    }
+
+    private func install(
+        _ fetcher: FakeFetcher, progress: (@Sendable (Double) -> Void)? = nil
+    ) async throws {
+        try await ModelFiles.ensurePinnedModel(
+            modelID: modelID, directory: directory, manifestData: manifest(),
+            fetcher: fetcher, resumableSize: Int64(weights.count), progress: progress
+        )
+    }
+
     func testCancellationIsReportedAsCancellationNotCorruption() async throws {
         let fetcher = HangingFetcher()
         let directory = self.directory!
@@ -423,22 +504,34 @@ private final class FakeFetcher: ModelFileFetching, @unchecked Sendable {
     private let lock = NSLock()
     private let bodies: [String: Data]
     private let failure: (any Error)?
+    private let dropAfter: Int?
+    private let honoursRange: Bool
     private var _requested: [URL] = []
+    private var _offsets: [Int64] = []
 
-    init(bodies: [String: Data], failure: (any Error)? = nil) {
+    init(bodies: [String: Data], failure: (any Error)? = nil, dropAfter: Int? = nil, honoursRange: Bool = true) {
         self.bodies = bodies
         self.failure = failure
+        self.dropAfter = dropAfter
+        self.honoursRange = honoursRange
+    }
+
+    var offsets: [Int64] {
+        lock.withLock { _offsets }
     }
 
     var requested: [URL] {
         lock.withLock { _requested }
     }
 
-    func chunks(from url: URL) -> AsyncThrowingStream<Data, any Error> {
-        lock.withLock { _requested.append(url) }
+    func chunks(from url: URL, startingAt start: Int64) -> AsyncThrowingStream<Data, any Error> {
+        lock.withLock {
+            _requested.append(url)
+            _offsets.append(start)
+        }
         let body = bodies.first { url.absoluteString.hasSuffix("/prefix/" + $0.key) }?.value
         let failure = self.failure
-        return AsyncThrowingStream { continuation in
+        return AsyncThrowingStream { [dropAfter, honoursRange] continuation in
             if let failure {
                 continuation.finish(throwing: failure)
                 return
@@ -447,8 +540,16 @@ private final class FakeFetcher: ModelFileFetching, @unchecked Sendable {
                 continuation.finish(throwing: URLError(.badServerResponse))
                 return
             }
-            var offset = 0
+            guard start == 0 || honoursRange else {
+                continuation.finish(throwing: RangeIgnored())
+                return
+            }
+            var offset = Int(start)
             while offset < body.count {
+                if let dropAfter, offset >= dropAfter {
+                    continuation.finish(throwing: URLError(.networkConnectionLost))
+                    return
+                }
                 let end = min(offset + 3, body.count)
                 continuation.yield(body.subdata(in: offset..<end))
                 offset = end
@@ -460,7 +561,7 @@ private final class FakeFetcher: ModelFileFetching, @unchecked Sendable {
 
 /// Yields one chunk and then never finishes, like a stalled connection.
 private struct HangingFetcher: ModelFileFetching {
-    func chunks(from url: URL) -> AsyncThrowingStream<Data, any Error> {
+    func chunks(from url: URL, startingAt offset: Int64) -> AsyncThrowingStream<Data, any Error> {
         AsyncThrowingStream { continuation in
             continuation.yield(Data("w".utf8))
         }

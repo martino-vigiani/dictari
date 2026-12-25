@@ -10,7 +10,9 @@
 //
 // Admission is streaming: bytes are hashed as they are written to a partial file in the model
 // folder, and the partial file is atomically renamed into place only when size and SHA-256
-// match. A failed or cancelled transfer never replaces an existing file.
+// match. A failed or cancelled transfer never replaces an existing file. One file is up to 1.3 GB,
+// so a dropped connection keeps the partial file and the next attempt asks only for the rest; the
+// hash still covers every byte.
 
 import CryptoKit
 import Darwin
@@ -21,16 +23,25 @@ import Foundation
 /// Supplies the body of a pinned URL. Production uses `URLSessionModelFetcher`; tests inject
 /// an in-memory fetcher, so the admission logic is exercised without any network access.
 protocol ModelFileFetching: Sendable {
-    /// Body bytes in arrival order. Must finish by throwing for any final status other than 200.
-    func chunks(from url: URL) -> AsyncThrowingStream<Data, any Error>
+    /// Body bytes from `offset` on, in arrival order. Must finish by throwing for any other final
+    /// response, with `RangeIgnored` when the server answers a resumed request with the whole body.
+    func chunks(from url: URL, startingAt offset: Int64) -> AsyncThrowingStream<Data, any Error>
 }
+
+struct RangeIgnored: Error {}
 
 /// Streams a response body chunk by chunk as URLSession receives it, so a 1.6 GB model never
 /// sits in memory and its hash is computed on the way to disk.
 struct URLSessionModelFetcher: ModelFileFetching {
-    func chunks(from url: URL) -> AsyncThrowingStream<Data, any Error> {
-        AsyncThrowingStream { continuation in
-            let delegate = StreamingFetchDelegate(continuation: continuation)
+    func chunks(from url: URL, startingAt offset: Int64) -> AsyncThrowingStream<Data, any Error> {
+        var request = URLRequest(url: url)
+        if offset > 0 {
+            request.setValue("bytes=\(offset)-", forHTTPHeaderField: "Range")
+            // The offset counts plain bytes, not a compressed transfer.
+            request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+        }
+        return AsyncThrowingStream { [request] continuation in
+            let delegate = StreamingFetchDelegate(continuation: continuation, offset: offset)
             // Ephemeral with no URLCache: model bodies must not be duplicated into a disk cache.
             let configuration = URLSessionConfiguration.ephemeral
             configuration.urlCache = nil
@@ -41,16 +52,24 @@ struct URLSessionModelFetcher: ModelFileFetching {
             // A session retains its delegate until invalidated; ending the stream for any
             // reason (finish, error, consumer cancellation) tears both down.
             continuation.onTermination = { _ in session.invalidateAndCancel() }
-            session.dataTask(with: url).resume()
+            session.dataTask(with: request).resume()
         }
     }
 }
 
-private final class StreamingFetchDelegate: NSObject, URLSessionDataDelegate, Sendable {
+final class StreamingFetchDelegate: NSObject, URLSessionDataDelegate, Sendable {
     private let continuation: AsyncThrowingStream<Data, any Error>.Continuation
 
-    init(continuation: AsyncThrowingStream<Data, any Error>.Continuation) {
+    private let offset: Int64
+
+    init(continuation: AsyncThrowingStream<Data, any Error>.Continuation, offset: Int64) {
         self.continuation = continuation
+        self.offset = offset
+    }
+
+    static func accepts(status: Int, contentRange: String?, offset: Int64) -> Bool {
+        guard offset > 0 else { return status == 200 }
+        return status == 206 && contentRange?.hasPrefix("bytes \(offset)-") == true
     }
 
     func urlSession(
@@ -61,8 +80,13 @@ private final class StreamingFetchDelegate: NSObject, URLSessionDataDelegate, Se
     ) {
         // Redirects (Hugging Face → CDN) are followed before this point; only the final
         // response is judged. An error page must never be streamed into a model file.
-        guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
-            continuation.finish(throwing: URLError(.badServerResponse))
+        guard let http = response as? HTTPURLResponse,
+              Self.accepts(status: http.statusCode,
+                           contentRange: http.value(forHTTPHeaderField: "Content-Range"),
+                           offset: offset) else {
+            let status = (response as? HTTPURLResponse)?.statusCode
+            let restart = offset > 0 && [200, 206, 416].contains(status)
+            continuation.finish(throwing: restart ? RangeIgnored() : URLError(.badServerResponse))
             completionHandler(.cancel)
             return
         }
@@ -122,6 +146,8 @@ extension ModelFiles {
     /// Partial downloads live at the model folder's root (never inside a `.mlmodelc`, where the
     /// unlisted-file check would reject them) so the final rename stays on one volume.
     static let partialFilePrefix = ".dictari-partial-"
+    /// Below this a transfer is over before resuming it could save anything.
+    static let resumableSize: Int64 = 8 * 1_048_576
 
     /// Make `directory` hold every manifest-listed file for `modelID`, byte-identical to the
     /// reviewed revision. Files that already match are kept (a stamp makes that check cheap);
@@ -137,13 +163,12 @@ extension ModelFiles {
         manifestData: Data,
         fetcher: any ModelFileFetching = URLSessionModelFetcher(),
         seedDirectory: URL? = nil,
+        resumableSize: Int64 = ModelFiles.resumableSize,
         progress: (@Sendable (Double) -> Void)? = nil
     ) async throws -> Int64 {
         let model = try validatedModel(modelID: modelID, manifestData: manifestData)
         let fileManager = FileManager.default
         try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
-        removeStalePartialFiles(in: directory)
-
         let stamps = IntegrityStampCache(directory: directory)
         var needed: [IntegrityFile] = []
         for file in model.files {
@@ -157,6 +182,10 @@ extension ModelFiles {
             }
         }
         stamps.saveIfNeeded()
+        removeStalePartialFiles(
+            in: directory,
+            keeping: Set(needed.filter { $0.size >= resumableSize }.map(resumablePartialName))
+        )
         guard !needed.isEmpty else { return 0 }
 
         let total = needed.reduce(Int64(0)) { $0 + $1.size }
@@ -188,8 +217,9 @@ extension ModelFiles {
                 let url = try pinnedDownloadURL(
                     modelID: modelID, path: file.path, manifestData: manifestData
                 )
-                try await admit(fetcher.chunks(from: url), file: file, into: directory,
-                                stamps: stamps, onBytes: report)
+                try await download(file, from: url, fetcher: fetcher, into: directory,
+                                   resumable: file.size >= resumableSize,
+                                   stamps: stamps, onBytes: report)
             }
             completed += file.size
             stamps.saveIfNeeded()
@@ -212,51 +242,123 @@ extension ModelFiles {
         )
     }
 
+    private static func resumablePartialName(_ file: IntegrityFile) -> String {
+        partialFilePrefix + file.sha256
+    }
+
+    /// Fetch one file, continuing an earlier interrupted transfer when there is one.
+    private static func download(
+        _ file: IntegrityFile,
+        from url: URL,
+        fetcher: any ModelFileFetching,
+        into directory: URL,
+        resumable: Bool,
+        stamps: IntegrityStampCache,
+        onBytes: (Int64) -> Void
+    ) async throws {
+        guard resumable else {
+            return try await admit(fetcher.chunks(from: url, startingAt: 0), file: file,
+                                   into: directory, stamps: stamps, onBytes: onBytes)
+        }
+        let partial = directory.appendingPathComponent(resumablePartialName(file), isDirectory: false)
+        if let earlier = try await earlierTransfer(at: partial, of: file) {
+            onBytes(earlier.written)
+            do {
+                return try await admit(fetcher.chunks(from: url, startingAt: earlier.written), file: file,
+                                       into: directory, resuming: earlier, stamps: stamps, onBytes: onBytes)
+            } catch is RangeIgnored {
+                // Fall through to a complete transfer.
+            } catch is ModelIntegrityError {
+                // The kept bytes were damaged (a power loss, for example): start over once.
+            }
+        }
+        try? FileManager.default.removeItem(at: partial)
+        try await admit(fetcher.chunks(from: url, startingAt: 0), file: file, into: directory,
+                        resuming: EarlierTransfer(partial: partial), stamps: stamps, onBytes: onBytes)
+    }
+
+    /// Bytes of a file that already arrived, with the hash state that covers them.
+    struct EarlierTransfer {
+        let partial: URL
+        var hasher = SHA256()
+        var written: Int64 = 0
+    }
+
+    private static func earlierTransfer(at partial: URL, of file: IntegrityFile) async throws -> EarlierTransfer? {
+        guard let values = try? partial.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+              values.isRegularFile == true, let size = values.fileSize, size > 0, size < file.size else {
+            return nil
+        }
+        var transfer = EarlierTransfer(partial: partial)
+        for try await chunk in LocalFileChunks(url: partial) {
+            try Task.checkCancellation()
+            transfer.hasher.update(data: chunk)
+            transfer.written += Int64(chunk.count)
+        }
+        return transfer.written == size ? transfer : nil
+    }
+
     /// Stream `chunks` into a partial file while hashing, then atomically move it into place
     /// only if size and SHA-256 match the manifest. Oversized bodies abort as soon as they
-    /// exceed the expected size; on any failure the partial file is removed and whatever was
-    /// at the destination before is left untouched.
+    /// exceed the expected size; on any failure whatever was at the destination before is left
+    /// untouched. The partial file is removed too, unless `resuming` names one and the transfer
+    /// merely stopped early.
     static func admit<Chunks: AsyncSequence>(
         _ chunks: Chunks,
         file: IntegrityFile,
         into directory: URL,
+        resuming earlier: EarlierTransfer? = nil,
         stamps: IntegrityStampCache? = nil,
         onBytes: (Int64) -> Void = { _ in }
     ) async throws where Chunks.Element == Data {
         let fileManager = FileManager.default
-        let partial = directory.appendingPathComponent(
+        var transfer = earlier ?? EarlierTransfer(partial: directory.appendingPathComponent(
             partialFilePrefix + UUID().uuidString, isDirectory: false
-        )
-        guard fileManager.createFile(atPath: partial.path, contents: nil) else {
-            throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: partial.path])
+        ))
+        let partial = transfer.partial
+        if transfer.written == 0 {
+            guard fileManager.createFile(atPath: partial.path, contents: nil) else {
+                throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: partial.path])
+            }
         }
-        defer { try? fileManager.removeItem(at: partial) }
+        var keepsPartial = false
+        defer { if !keepsPartial { try? fileManager.removeItem(at: partial) } }
 
         let handle = try FileHandle(forWritingTo: partial)
         var handleOpen = true
         defer { if handleOpen { try? handle.close() } }
+        // New bytes must follow exactly the ones the hash state covers.
+        let end = try handle.seekToEnd()
+        guard end == UInt64(transfer.written) else {
+            throw ModelIntegrityError.sizeMismatch(path: file.path, expected: transfer.written, actual: Int64(end))
+        }
 
-        var hasher = SHA256()
-        var written: Int64 = 0
-        for try await chunk in chunks {
-            try Task.checkCancellation()
-            written += Int64(chunk.count)
-            guard written <= file.size else {
-                throw ModelIntegrityError.sizeMismatch(
-                    path: file.path, expected: file.size, actual: written
-                )
+        do {
+            for try await chunk in chunks {
+                try Task.checkCancellation()
+                transfer.written += Int64(chunk.count)
+                guard transfer.written <= file.size else {
+                    throw ModelIntegrityError.sizeMismatch(
+                        path: file.path, expected: file.size, actual: transfer.written
+                    )
+                }
+                transfer.hasher.update(data: chunk)
+                try handle.write(contentsOf: chunk)
+                onBytes(transfer.written)
             }
-            hasher.update(data: chunk)
-            try handle.write(contentsOf: chunk)
-            onBytes(written)
+            // A cancelled AsyncThrowingStream ends quietly; report it as cancellation rather
+            // than as a short (corrupt) file.
+            try Task.checkCancellation()
+        } catch where error is URLError || error is CancellationError {
+            keepsPartial = earlier != nil && transfer.written > 0
+            throw error
         }
-        // A cancelled AsyncThrowingStream ends quietly; report it as cancellation rather
-        // than as a short (corrupt) file.
-        try Task.checkCancellation()
-        guard written == file.size else {
-            throw ModelIntegrityError.sizeMismatch(path: file.path, expected: file.size, actual: written)
+        guard transfer.written == file.size else {
+            throw ModelIntegrityError.sizeMismatch(
+                path: file.path, expected: file.size, actual: transfer.written
+            )
         }
-        let digest = hasher.finalize().map { String(format: "%02x", $0) }.joined()
+        let digest = transfer.hasher.finalize().map { String(format: "%02x", $0) }.joined()
         guard digest == file.sha256 else {
             throw ModelIntegrityError.checksumMismatch(
                 path: file.path, expected: file.sha256, actual: digest
@@ -296,11 +398,11 @@ extension ModelFiles {
         return url
     }
 
-    /// Partial files left by a crash or force-quit are ours by name and never loadable.
-    private static func removeStalePartialFiles(in directory: URL) {
+    /// Partial files are ours by name and never loadable. Those of files still needed are kept.
+    private static func removeStalePartialFiles(in directory: URL, keeping needed: Set<String>) {
         let fileManager = FileManager.default
         guard let entries = try? fileManager.contentsOfDirectory(atPath: directory.path) else { return }
-        for name in entries where name.hasPrefix(partialFilePrefix) {
+        for name in entries where name.hasPrefix(partialFilePrefix) && !needed.contains(name) {
             try? fileManager.removeItem(at: directory.appendingPathComponent(name))
         }
     }
