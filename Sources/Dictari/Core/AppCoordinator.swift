@@ -2118,8 +2118,7 @@ final class AppCoordinator {
 
     // MARK: - Helpers
 
-    /// Callers branch on the result (and keep recovery data when it is false) so a rejected write
-    /// is never shown as success.
+    /// False when the pasteboard rejected the text: the caller must not lose it.
     private func writeClipboard(_ text: String) -> Bool {
         injector.copyToClipboard(text)
     }
@@ -2604,8 +2603,12 @@ final class AppCoordinator {
             }
             lastTranscript = text
             lastTranscriptUncertainty = nil
-            _ = writeClipboard(text)
             pill.show()
+            guard writeClipboard(text) else {
+                setState(.error(String(localized: "Copy failed — transcript saved in History", comment: "Pill error")))
+                scheduleHide(after: FeedbackTiming.errorHoldSeconds)
+                return
+            }
             showSuccess(.copiedToClipboard)
             return
         }
