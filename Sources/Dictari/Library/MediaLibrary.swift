@@ -6,7 +6,8 @@ import ScreenCaptureKit
 final class MediaLibrary {
     private(set) var documents: [MediaDocument] = []
     private(set) var isBusy = false
-    private(set) var isRecording = false
+    /// Written only here; not private so that a test can stand in for a running capture.
+    var isRecording = false
     private(set) var isAnalyzingSpeakers = false
     private(set) var speakerAnalysisProgress: Double?
     @ObservationIgnored private let speakerAnalyzer: any MeetingSpeakerAnalyzing
@@ -248,6 +249,7 @@ final class MediaLibrary {
                     try await persist()
                 } catch {
                     documents[index].segments[next].error = error.localizedDescription
+                    await waitForRecordingToEnd(after: error)
                     throw error
                 }
             } else if isRecording {
@@ -260,6 +262,16 @@ final class MediaLibrary {
                 try await persist()
                 return
             }
+        }
+    }
+    /// A model error must not end a meeting: what is said next could never be recorded again,
+    /// while saved audio can be transcribed later with Resume.
+    private func waitForRecordingToEnd(after error: Error) async {
+        guard isRecording, !Task.isCancelled else { return }
+        message = error.localizedDescription
+        while isRecording, !Task.isCancelled {
+            if let index = activeIndex { documents[index].status = "Recording — waiting for next audio segment" }
+            await withCheckedContinuation { segmentWaiter = $0 }
         }
     }
     private func fail(_ error: Error) async {

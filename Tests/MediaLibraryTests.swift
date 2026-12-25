@@ -143,6 +143,38 @@ extension MediaLibraryTests {
         XCTAssertEqual(engine.received.last?.count, 16_000)
         XCTAssertEqual(try archive.samples(document.segments[0], documentID: document.id).count, 160)
     }
+
+    // Regression: one failed or slow transcription stopped the capture, and the rest of the
+    // meeting was never recorded.
+    func testModelErrorDuringAMeetingKeepsRecording() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let archive = MediaArchive(root: root)
+        var document = MediaDocument(title: "Meeting", language: "en")
+        try archive.save(document)
+        let segment = MediaSegment(start: 0, duration: 1, source: "App audio")
+        try archive.write([Float](repeating: 0.1, count: 16_000), segment: segment, documentID: document.id)
+        document.segments.append(segment)
+        try archive.save(document)
+        let library = MediaLibrary(archive: archive)
+        library.isRecording = true
+
+        library.resume(document, engine: FailingTestEngine(), corrector: VocabularyCorrector(terms: []))
+        for _ in 0..<500 where library.message == nil { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertNotNil(library.message)
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertTrue(library.isRecording)
+        XCTAssertTrue(library.isBusy)
+
+        await library.stopMeeting()
+        for _ in 0..<500 where library.isBusy { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertFalse(library.isBusy)
+        XCTAssertEqual(try archive.list()[0].status, "Interrupted — audio retained")
+
+        library.resume(try archive.list()[0], engine: MinimumLengthTestEngine(), corrector: VocabularyCorrector(terms: []))
+        for _ in 0..<500 where library.isBusy { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(try archive.list()[0].segments.compactMap(\.text), ["Heard"])
+    }
 }
 
 /// Refuses short audio the way FluidAudio's `AsrManager` does.
@@ -156,5 +188,14 @@ private final class MinimumLengthTestEngine: TranscriptionEngine {
         guard samples.count >= 4_800 else { throw TooShort() }
         received.append(samples)
         return "Heard"
+    }
+}
+
+@MainActor
+private final class FailingTestEngine: TranscriptionEngine {
+    func warmUp(progress: @escaping @Sendable (Double) -> Void) async throws { }
+    func currentModelName() async -> String { "Failing" }
+    func transcribe(samples: [Float], language: String) async throws -> String {
+        throw TranscriptionError.inferenceFailed("Test failure")
     }
 }
