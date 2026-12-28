@@ -9,13 +9,22 @@ Direct Xcode builds, local installs and public releases should use the same sign
 (`DICTARI_SIGN_IDENTITY`, with `DICTARI_TEAM_ID`).
 That shared designated requirement preserves the user's Accessibility and Microphone grants across
 updates. Release builds read
-`https://raw.githubusercontent.com/martino-vigiani/dictari-updates/main/appcast.xml`.
-Versioned DMGs and deltas live under its stable GitHub release tag `updates`. The repository is
-public because Sparkle clients need anonymous HTTPS access, but it contains no source code.
+`https://raw.githubusercontent.com/martino-vigiani/dictari/main/appcast.xml`.
+That is `appcast.xml` at the root of this repository. Versioned DMGs and deltas are assets of its
+GitHub release `updates`, a prerelease so that `releases/latest` keeps pointing at the app. Publishing
+commits the new feed straight to `main`: pull before you push.
 
 The EdDSA private key is stored in the login Keychain under account `dictari`. The matching public
 key is committed in `Sources/Dictari/App/Info.plist`. Never rotate or delete this key: existing
 installations only trust archives signed by it.
+
+## The old update repository
+
+Up to 1.1.0 the feed lived in `martino-vigiani/dictari-updates`, and those builds have its address
+compiled in. While that repository is writable, the publish script copies the new feed there too
+(`DICTARI_LEGACY_UPDATE_REPO`; empty turns it off). After the first release published from here it can
+be archived: its feed then stays on that release, which reads the new address. Do not delete it while
+1.1.0 or older may still be in use.
 
 ## One-time machine setup
 
@@ -28,7 +37,7 @@ generate_keys --account dictari -f /secure/offline/location/dictari-key
 ```
 
 Also create the notarytool keychain profile described at the top of `scripts/release.sh` and
-authenticate GitHub CLI as an account allowed to publish the selected binary-only repository.
+authenticate GitHub CLI as an account allowed to publish to the selected repository.
 
 ## Per-release flow
 
@@ -52,7 +61,6 @@ publishing, then updates the feed with the blob SHA captured at the start; a con
 therefore fails the compare-and-swap instead of overwriting a newer feed. A release run looks like this:
 
 ```bash
-DICTARI_UPDATE_REPO=martino-vigiani/dictari-updates \
 DICTARI_SIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" \
 DICTARI_TEAM_ID="TEAMID" \
 NOTARY_PROFILE="dictari-notary" \

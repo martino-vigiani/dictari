@@ -1,0 +1,40 @@
+<?xml version="1.0" standalone="yes"?>
+<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
+    <channel>
+        <title>Dictari</title>
+        <item>
+            <title>1.1.0</title>
+            <pubDate>Fri, 23 Oct 2026 10:10:12 +0200</pubDate>
+            <sparkle:version>31</sparkle:version>
+            <sparkle:shortVersionString>1.1.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <enclosure url="https://github.com/martino-vigiani/dictari/releases/download/updates/Dictari-1.1.0.dmg" length="19478651" type="application/octet-stream" sparkle:edSignature="x/NaQrVRkSQV9wrZrwJcFPgIekozMJRoMaYGqRzLLpzEWM2h3yqD7fXKlhb7E3U27Zxgm8JQuniSPEuiicjSAg=="/>
+            <sparkle:deltas>
+                <enclosure url="https://github.com/martino-vigiani/dictari/releases/download/updates/Dictari31-3.delta" sparkle:deltaFrom="3" length="5951918" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="977808" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="nZH7YZ2WV3pZg36I7LDPxPlt65RoU2jQAN5VKGf7CybYpAlUvR2/eqU+W7eBDCZkrUrktqm4WuEXsCPcoJeMDw=="/>
+                <enclosure url="https://github.com/martino-vigiani/dictari/releases/download/updates/Dictari31-2.delta" sparkle:deltaFrom="2" length="5950046" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="977808" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="8O8HVjLXo4KNBN2vqOuzKhZSEnvwjl6gxQmexFLuMxxVtFqL2uUJpIFDf92YemPVb24zBI2XgBNDv5fCSN+0CA=="/>
+            </sparkle:deltas>
+        </item>
+        <item>
+            <title>0.1.2</title>
+            <pubDate>Fri, 28 Aug 2026 21:02:42 +0200</pubDate>
+            <sparkle:version>3</sparkle:version>
+            <sparkle:shortVersionString>0.1.2</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <enclosure url="https://github.com/martino-vigiani/dictari/releases/download/updates/Dictari-0.1.2.dmg" length="14075428" type="application/octet-stream" sparkle:edSignature="18/WTx4B+vt9l4EOOkjlk3S9itEkp+CaA32y1G7dHhFy6FSw8LEJ049rFC+XsrIvXBp5HKz1kSrnLPdYnh94BQ=="/>
+            <sparkle:deltas>
+                <enclosure url="https://github.com/martino-vigiani/dictari/releases/download/updates/Dictari3-2.delta" sparkle:deltaFrom="2" length="261554" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="977808" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="Q8zILNGwWYiC3IJH7uH1FdKVK1PMmeFlCMo97ZNAckq+rsSsScZLa1T84q+ya/2IRHuVG2s0aohai+Cdc9n0AA=="/>
+            </sparkle:deltas>
+        </item>
+        <item>
+            <title>0.1.1</title>
+            <pubDate>Fri, 28 Aug 2026 20:54:22 +0200</pubDate>
+            <sparkle:version>2</sparkle:version>
+            <sparkle:shortVersionString>0.1.1</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <enclosure url="https://github.com/martino-vigiani/dictari/releases/download/updates/Dictari-0.1.1.dmg" length="14076026" type="application/octet-stream" sparkle:edSignature="4//5NO8Ows+dNsAIWWzf+HmHL5TMlt85ZAvGu7EEj4uDkq2RHV4ccW7yDo7KhuYTNDMnm+vhFekWFHM6uZTiCQ=="/>
+        </item>
+    </channel>
+</rss>
