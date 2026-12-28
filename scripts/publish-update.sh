@@ -13,6 +13,10 @@
 # (DICTARI_SOURCE_REPO, default martino-vigiani/dictari) with the DMG attached as Dictari.dmg,
 # so https://github.com/<repo>/releases/latest/download/Dictari.dmg always resolves.
 #
+# Dictari 1.1.0 and earlier read the feed of the old martino-vigiani/dictari-updates repository.
+# Until that repository is archived, the script copies the new feed there too, so those installs
+# reach a version that reads this repository.
+#
 # For a same-Mac end-to-end test only:
 #   ALLOW_DEVELOPMENT_UPDATE=1 ./scripts/publish-update.sh 0.1.1 2
 
@@ -341,6 +345,88 @@ validate_candidate_dmg() {
   ACTIVE_MOUNT=""
 }
 
+# Dictari 1.1.0 and earlier have the feed address of this repository compiled in.
+OLD_DICTARI_UPDATE_REPO="martino-vigiani/dictari-updates"
+
+# Only Dictari's own channel has installs on the old feed: any other one must never write to it.
+legacy_repo_for() {
+  if [[ "$1" == "martino-vigiani/dictari" ]]; then
+    echo "$OLD_DICTARI_UPDATE_REPO"
+  fi
+}
+
+# Channels that installed copies of the app read, the old one included.
+is_live_channel() {
+  [[ "$1" == "$PRODUCTION_UPDATE_REPO" || "$1" == "$OLD_DICTARI_UPDATE_REPO" ]]
+}
+
+# Giving the old feed the same bytes moves those installs to a build that reads the current one;
+# the archives stay in UPDATE_REPO. Archiving the old repository freezes its feed at the last copy,
+# which keeps working for them, provided that it was copied at least once.
+mirror_feed_to_legacy_repo() {
+  local endpoint error_file response archived sha legacy_feed legacy_build published_sha
+  [[ -n "$LEGACY_UPDATE_REPO" && "$UPDATE_REPO" == "$PRODUCTION_UPDATE_REPO" ]] || return 0
+  endpoint="repos/$LEGACY_UPDATE_REPO/contents/appcast.xml"
+  error_file="$TMP_ROOT/legacy-api.err"
+  legacy_feed="$TMP_ROOT/legacy-appcast.xml"
+
+  if ! response="$("$GH_BIN" api "repos/$LEGACY_UPDATE_REPO" 2>"$error_file")"; then
+    if api_response_is_404 "$response" "$error_file"; then
+      echo "Old update repository is gone; nothing to mirror"
+      return 0
+    fi
+    echo "error: could not read the old update repository"
+    return 1
+  fi
+  archived="$(printf '%s' "$response" | jq -r '.archived')"
+
+  response="$("$GH_BIN" api "$endpoint" 2>"$error_file")" || {
+    echo "error: could not read the old update feed"
+    return 1
+  }
+  sha="$(printf '%s' "$response" | jq -er '.sha')"
+  printf '%s' "$response" | jq -er '.content' | /usr/bin/base64 -D > "$legacy_feed"
+
+  if [[ "$archived" == "true" ]]; then
+    if grep -Fq "$DOWNLOAD_PREFIX/" "$legacy_feed"; then
+      echo "Old update repository is archived; its feed stays as it is"
+      return 0
+    fi
+    echo "error: $LEGACY_UPDATE_REPO was archived before its feed offered a version from $UPDATE_REPO"
+    echo "Installs that read it would never update again. Unarchive it, then run this again."
+    return 1
+  fi
+  if cmp -s "$APPCAST" "$legacy_feed"; then
+    echo "Old update feed already has these bytes"
+    return 0
+  fi
+
+  # The main feed's compare-and-swap comes later, so a run that lost a race must stop here.
+  legacy_build="$(read_feed_bounds "$legacy_feed" >&2 && echo "$PARSED_MAX_BUILD")" || {
+    echo "error: the old update feed is not valid"
+    return 1
+  }
+  if (( legacy_build > BUILD_NUMBER )); then
+    echo "error: the old update feed already offers build $legacy_build, newer than $BUILD_NUMBER"
+    return 1
+  fi
+
+  # The answer to the PUT proves what was stored. The public address cannot: GitHub caches it for
+  # five minutes whatever the query string, and existing installs keep that cache warm.
+  published_sha="$("$GH_BIN" api --method PUT "$endpoint" \
+    -f message="Publish Dictari $VERSION ($BUILD_NUMBER)" \
+    -f content="$(base64 < "$APPCAST" | tr -d '\n')" \
+    -f sha="$sha" --jq .content.sha)" || {
+      echo "error: could not update the old update feed"
+      return 1
+    }
+  [[ "$published_sha" == "$(git hash-object --no-filters "$APPCAST")" ]] || {
+    echo "error: the old update feed does not match the approved transaction bytes"
+    return 1
+  }
+  echo "Old update feed now offers $VERSION ($BUILD_NUMBER)"
+}
+
 copy_feed_assets_to_clean_stage() {
   local attributes url asset_name asset_url destination
   [[ "$PUBLISHED_FEED_EXISTS" == "1" ]] || return
@@ -512,7 +598,7 @@ main() {
   local script_dir proj_dir version_arg build_arg
   local comparison signing_identity source_dmg shipped_key shipped_feed keychain_key
   local candidate_remote_url remote_candidate artifact asset_name asset_url
-  local base_snapshot_key repo_key
+  local base_snapshot_key repo_key previous_tag
   local -a missing_artifacts
 
   script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
@@ -522,7 +608,8 @@ main() {
 
   VERSION="$version_arg"
   BUILD_NUMBER="$build_arg"
-  PRODUCTION_UPDATE_REPO="${DICTARI_PRODUCTION_UPDATE_REPO:-martino-vigiani/dictari-updates}"
+  PRODUCTION_UPDATE_REPO="${DICTARI_PRODUCTION_UPDATE_REPO:-martino-vigiani/dictari}"
+  LEGACY_UPDATE_REPO="${DICTARI_LEGACY_UPDATE_REPO-$(legacy_repo_for "$PRODUCTION_UPDATE_REPO")}"
   UPDATE_REPO="${DICTARI_UPDATE_REPO:-$PRODUCTION_UPDATE_REPO}"
   UPDATE_TAG="${DICTARI_UPDATE_TAG:-updates}"
   KEY_ACCOUNT="${SPARKLE_KEY_ACCOUNT:-dictari}"
@@ -592,7 +679,7 @@ main() {
       echo "For a same-Mac test only, set ALLOW_DEVELOPMENT_UPDATE=1."
       return 1
     fi
-    if [[ "$UPDATE_REPO" == "$PRODUCTION_UPDATE_REPO" ]]; then
+    if is_live_channel "$UPDATE_REPO"; then
       echo "error: Apple Development updates are forbidden on the production channel"
       echo "Set DICTARI_UPDATE_REPO to an explicit non-production test repository."
       return 1
@@ -722,6 +809,11 @@ main() {
     verify_published_bytes "$artifact" "$asset_url" "$asset_name"
   done
 
+  # Before the main feed: if this fails, the run can be repeated, because the main feed still
+  # describes the previous version. The archives it points to are already public.
+  echo "== Mirroring the old update feed =="
+  mirror_feed_to_legacy_repo
+
   # Publish last with the SHA captured before any work. A concurrent feed change makes this fail.
   echo "== Publishing appcast =="
   publish_feed_cas
@@ -739,12 +831,16 @@ main() {
     echo "GitHub release v$VERSION already exists on $SOURCE_REPO; leaving it unchanged"
   else
     echo "== Creating GitHub release v$VERSION on $SOURCE_REPO =="
+    # The latest app release, never the `updates` prerelease that holds the archives.
+    previous_tag="$("$GH_BIN" api "repos/$SOURCE_REPO/releases/latest" --jq .tag_name 2>/dev/null)" \
+      || previous_tag=""
     mkdir -p "$TMP_ROOT/source-release"
     /usr/bin/ditto "$CANDIDATE_DMG" "$TMP_ROOT/source-release/Dictari.dmg"
     "$GH_BIN" release create "v$VERSION" "$TMP_ROOT/source-release/Dictari.dmg" \
       --repo "$SOURCE_REPO" \
       --title "Dictari $VERSION" \
       --generate-notes \
+      ${previous_tag:+--notes-start-tag "$previous_tag"} \
       --latest
     echo "Download: https://github.com/$SOURCE_REPO/releases/latest/download/Dictari.dmg"
   fi
