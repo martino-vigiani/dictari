@@ -345,11 +345,26 @@ validate_candidate_dmg() {
   ACTIVE_MOUNT=""
 }
 
-# Installs up to 1.1.0 have the old repository's feed address compiled in. Giving that feed the
-# same bytes moves them to a build that reads the current one; the archives stay in UPDATE_REPO.
-# Archiving the old repository freezes its feed at the last copy, which keeps working for them.
+# Dictari 1.1.0 and earlier have the feed address of this repository compiled in.
+OLD_DICTARI_UPDATE_REPO="martino-vigiani/dictari-updates"
+
+# Only Dictari's own channel has installs on the old feed: any other one must never write to it.
+legacy_repo_for() {
+  if [[ "$1" == "martino-vigiani/dictari" ]]; then
+    echo "$OLD_DICTARI_UPDATE_REPO"
+  fi
+}
+
+# Channels that installed copies of the app read, the old one included.
+is_live_channel() {
+  [[ "$1" == "$PRODUCTION_UPDATE_REPO" || "$1" == "$OLD_DICTARI_UPDATE_REPO" ]]
+}
+
+# Giving the old feed the same bytes moves those installs to a build that reads the current one;
+# the archives stay in UPDATE_REPO. Archiving the old repository freezes its feed at the last copy,
+# which keeps working for them, provided that it was copied at least once.
 mirror_feed_to_legacy_repo() {
-  local endpoint error_file response sha legacy_feed
+  local endpoint error_file response archived sha legacy_feed legacy_build published_sha
   [[ -n "$LEGACY_UPDATE_REPO" && "$UPDATE_REPO" == "$PRODUCTION_UPDATE_REPO" ]] || return 0
   endpoint="repos/$LEGACY_UPDATE_REPO/contents/appcast.xml"
   error_file="$TMP_ROOT/legacy-api.err"
@@ -363,10 +378,7 @@ mirror_feed_to_legacy_repo() {
     echo "error: could not read the old update repository"
     return 1
   fi
-  if [[ "$(printf '%s' "$response" | jq -r '.archived')" == "true" ]]; then
-    echo "Old update repository is archived; its feed stays as it is"
-    return 0
-  fi
+  archived="$(printf '%s' "$response" | jq -r '.archived')"
 
   response="$("$GH_BIN" api "$endpoint" 2>"$error_file")" || {
     echo "error: could not read the old update feed"
@@ -374,20 +386,45 @@ mirror_feed_to_legacy_repo() {
   }
   sha="$(printf '%s' "$response" | jq -er '.sha')"
   printf '%s' "$response" | jq -er '.content' | /usr/bin/base64 -D > "$legacy_feed"
+
+  if [[ "$archived" == "true" ]]; then
+    if grep -Fq "$DOWNLOAD_PREFIX/" "$legacy_feed"; then
+      echo "Old update repository is archived; its feed stays as it is"
+      return 0
+    fi
+    echo "error: $LEGACY_UPDATE_REPO was archived before its feed offered a version from $UPDATE_REPO"
+    echo "Installs that read it would never update again. Unarchive it, then run this again."
+    return 1
+  fi
   if cmp -s "$APPCAST" "$legacy_feed"; then
     echo "Old update feed already has these bytes"
     return 0
   fi
 
-  "$GH_BIN" api --method PUT "$endpoint" \
+  # The main feed's compare-and-swap comes later, so a run that lost a race must stop here.
+  legacy_build="$(read_feed_bounds "$legacy_feed" >&2 && echo "$PARSED_MAX_BUILD")" || {
+    echo "error: the old update feed is not valid"
+    return 1
+  }
+  if (( legacy_build > BUILD_NUMBER )); then
+    echo "error: the old update feed already offers build $legacy_build, newer than $BUILD_NUMBER"
+    return 1
+  fi
+
+  # The answer to the PUT proves what was stored. The public address cannot: GitHub caches it for
+  # five minutes whatever the query string, and existing installs keep that cache warm.
+  published_sha="$("$GH_BIN" api --method PUT "$endpoint" \
     -f message="Publish Dictari $VERSION ($BUILD_NUMBER)" \
     -f content="$(base64 < "$APPCAST" | tr -d '\n')" \
-    -f sha="$sha" >/dev/null || {
+    -f sha="$sha" --jq .content.sha)" || {
       echo "error: could not update the old update feed"
       return 1
     }
-  verify_published_bytes "$APPCAST" \
-    "https://raw.githubusercontent.com/$LEGACY_UPDATE_REPO/main/appcast.xml" "old appcast.xml"
+  [[ "$published_sha" == "$(git hash-object --no-filters "$APPCAST")" ]] || {
+    echo "error: the old update feed does not match the approved transaction bytes"
+    return 1
+  }
+  echo "Old update feed now offers $VERSION ($BUILD_NUMBER)"
 }
 
 copy_feed_assets_to_clean_stage() {
@@ -572,7 +609,7 @@ main() {
   VERSION="$version_arg"
   BUILD_NUMBER="$build_arg"
   PRODUCTION_UPDATE_REPO="${DICTARI_PRODUCTION_UPDATE_REPO:-martino-vigiani/dictari}"
-  LEGACY_UPDATE_REPO="${DICTARI_LEGACY_UPDATE_REPO-martino-vigiani/dictari-updates}"
+  LEGACY_UPDATE_REPO="${DICTARI_LEGACY_UPDATE_REPO-$(legacy_repo_for "$PRODUCTION_UPDATE_REPO")}"
   UPDATE_REPO="${DICTARI_UPDATE_REPO:-$PRODUCTION_UPDATE_REPO}"
   UPDATE_TAG="${DICTARI_UPDATE_TAG:-updates}"
   KEY_ACCOUNT="${SPARKLE_KEY_ACCOUNT:-dictari}"
@@ -642,7 +679,7 @@ main() {
       echo "For a same-Mac test only, set ALLOW_DEVELOPMENT_UPDATE=1."
       return 1
     fi
-    if [[ "$UPDATE_REPO" == "$PRODUCTION_UPDATE_REPO" ]]; then
+    if is_live_channel "$UPDATE_REPO"; then
       echo "error: Apple Development updates are forbidden on the production channel"
       echo "Set DICTARI_UPDATE_REPO to an explicit non-production test repository."
       return 1

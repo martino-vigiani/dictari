@@ -23,8 +23,9 @@ installations only trust archives signed by it.
 Up to 1.1.0 the feed lived in `martino-vigiani/dictari-updates`, and those builds have its address
 compiled in. While that repository is writable, the publish script copies the new feed there too
 (`DICTARI_LEGACY_UPDATE_REPO`; empty turns it off). After the first release published from here it can
-be archived: its feed then stays on that release, which reads the new address. Do not delete it while
-1.1.0 or older may still be in use.
+be archived: its feed then stays on that release, which reads the new address. If it is archived
+earlier, the script stops before the main feed changes. Do not delete it while 1.1.0 or older may
+still be in use.
 
 ## One-time machine setup
 
