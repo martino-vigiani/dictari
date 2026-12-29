@@ -36,7 +36,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     #endif
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        #if DEBUG
+        // The Settings harness runs while someone is using the Mac: a background-only process can
+        // never become the active app.
+        NSApp.setActivationPolicy(SettingsPerfProbe.isRequested ? .prohibited : .accessory)
+        #else
         NSApp.setActivationPolicy(.accessory)
+        #endif
         installMainMenu()
         applyAppearance()
         workspaceNotificationCenter.addObserver(self, selector: #selector(workspaceApplicationActivated),

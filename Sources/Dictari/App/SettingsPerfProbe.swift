@@ -16,6 +16,12 @@ import SwiftUI
 /// main thread was too busy to produce that frame. Writes JSON and exits.
 @MainActor
 final class SettingsPerfProbe: NSObject {
+    /// AppKit moves a window with a title bar back onto the screen when it is ordered in. This one
+    /// floats above everything, so that would cover whatever the user is doing.
+    private final class ParkedWindow: NSWindow {
+        override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
+    }
+
     static var outputPath: String? { ProcessInfo.processInfo.environment["DICTARI_SETTINGS_PERF"] }
     /// DICTARI_SETTINGS_SNAPSHOT=/dir renders every page (and its scrolled-down screens) to PNG
     /// instead of measuring — for checking translations without opening the app on screen.
@@ -68,9 +74,9 @@ final class SettingsPerfProbe: NSObject {
         // The real window's chrome: a transparent, full-size-content title bar. The sidebar
         // and pages lay out against its safe area; a borderless window has none, so content
         // pushed under the traffic lights never showed in a snapshot.
-        let window = NSWindow(contentRect: hosting.frame,
-                              styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
-                              backing: .buffered, defer: false)
+        let window = ParkedWindow(contentRect: hosting.frame,
+                                  styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                                  backing: .buffered, defer: false)
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
         window.contentView = hosting
