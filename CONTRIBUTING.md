@@ -5,7 +5,8 @@ big, open an issue first so we can agree on the approach before you spend time o
 
 Architecture and engineering rules live in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). Read it
 before you change behavior.
-The product spec and latency budget are in [REQUIREMENTS.md](REQUIREMENTS.md).
+[docs/PRODUCT.md](docs/PRODUCT.md) says what Dictari is for and what it leaves out on purpose.
+The original spec and the latency budget are in [REQUIREMENTS.md](REQUIREMENTS.md).
 
 ## Warning: Dictari types and pastes for real
 
@@ -70,7 +71,8 @@ reach the compiler as localizable are translated, see the Localization section o
 ## Design
 
 The UI is monochrome. Use the tokens in `Core/DesignTokens.swift` (`Mono.*`, `Color.adaptive`).
-No raw colors, system tints or accent colors.
+No raw colors, system tints or accent colors. [DESIGN.md](DESIGN.md) has the rest: type, spacing,
+the pill and motion.
 
 ## Pull requests
 
