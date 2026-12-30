@@ -15,8 +15,8 @@ What Dictari protects, from whom, and which trade-offs are deliberate. To report
 |---|---|---|
 | Update feed | network, the feed's host | HTTPS feed, archives signed with an EdDSA key whose public half is in `Info.plist`, notarized Developer ID builds |
 | Model files | Hugging Face and its CDN | `ModelIntegrityManifest.json` pins a revision and the size and SHA-256 of every file; unlisted Core ML bundles and symbolic links are refused before anything is loaded |
-| Local MCP server | every other process on the Mac, web pages | off by default; no socket is open until the user enables access; bound to `127.0.0.1`; bearer token on every route, `/health` included; requests with an `Origin` or a foreign `Host` are refused; each data type has its own switch, read again on every call |
-| Agent proposals | the connected agent | agents can only *propose* vocabulary changes; nothing is applied until the user approves it |
+| Local MCP server | every other process on the Mac, web pages | off by default; no socket is open until the user enables access; bound to `127.0.0.1`; bearer token on every route, `/health` included; requests with an `Origin` or a foreign `Host` are refused; each data type has its own switch, read again on every call from both the running app and the saved settings; at most 16 connections, each closed after 10 s without a complete request |
+| Agent proposals | the connected agent | agents can only *propose* vocabulary changes; nothing is applied until the user approves it, and the approval shows the entry that will really change, not the word the agent wrote |
 | Text delivery | the app in front | password fields and secure input never receive synthetic input; if the front app changes before delivery, the text goes to the pill instead |
 | Imported files | whoever made them | vocabulary and settings packages are bounded in size and entry count and rejected whole when malformed |
 

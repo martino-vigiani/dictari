@@ -17,7 +17,8 @@ language, and many of them cannot send audio to a cloud service.
    worse; a dictation that does not land is a failure the user sees immediately.
 2. **Never lose what was said.** When delivery or transcription fails, the text is on the pill's
    copy button and in History, and the recording is kept. A recording that never produced a
-   transcript is deleted only by the user.
+   transcript is deleted only by the user, unless there is nothing in it: a mis-tap, or a
+   microphone that sent only zeros.
 3. **Be fast from key press to pasted text.** The budget is in REQUIREMENTS.md. Work that is not
    needed for the paste happens after it.
 4. **Stay out of the way.** The pill never takes focus or activates the app, and Dictari claims no

@@ -42,6 +42,8 @@ them. If a number here and the code disagree, the code is right.
   transcribing.
 - Sizes come from `PillGeometry.visibleSize`, for the view and for the controller's hit area. A
   state measured in only one of the two leaves buttons that cannot be clicked.
+- Undo and Try again are one shape (`PillOfferView`): what happened on the left, one button on the right.
+  They appear only when they can work, and never claim Escape.
 - Every result says what is known. "Inserted" is used only when it was verified.
 
 ## Motion
