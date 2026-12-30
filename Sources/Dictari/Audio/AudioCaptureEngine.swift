@@ -217,7 +217,8 @@ final class AudioCaptureEngine {
     ///
     /// Not with a Bluetooth microphone: there the mere existence of the input node moves the
     /// headphones to their call profile, so this lets go of the input instead (see
-    /// `IdleInputDecision`) and the next `start()` pays the cold cost.
+    /// `IdleInputDecision`) and the next `start()` pays the cold cost. Nor before the microphone
+    /// is allowed: `AppCoordinator.refreshPermissions()` calls this again once it is.
     func prearm() {
         guard !isRunning else { return }
         guard idleInputDecision() == .prepare else {
@@ -583,6 +584,7 @@ final class AudioCaptureEngine {
 
     private func idleInputDecision() -> IdleInputDecision {
         IdleInputDecision.decide(
+            microphoneAllowed: permissionGranted,
             defaultInputIsBluetooth: Self.defaultInputDeviceID().map(Self.isBluetooth) ?? false,
             chosenInputIsBluetooth: inputDeviceUID.flatMap(Self.audioDeviceID(forUID:)).map(Self.isBluetooth) ?? false
         )

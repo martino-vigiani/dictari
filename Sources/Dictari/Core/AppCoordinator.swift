@@ -579,7 +579,11 @@ final class AppCoordinator {
     /// the front — granting a permission happens in another app, so nothing else would tell us.
     func refreshPermissions() {
         let now = PermissionStatus.current()
-        if now != permissions { permissions = now }
+        guard now != permissions else { return }
+        let microphoneWasJustAllowed = now.microphone && !permissions.microphone
+        permissions = now
+        // The launch could not prepare the audio graph without the microphone.
+        if microphoneWasJustAllowed { audio.prearm() }
     }
 
     /// Coming back from System Settings brings some app to the front, so no timer is needed for

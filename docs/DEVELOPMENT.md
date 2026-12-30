@@ -140,7 +140,8 @@ Components:
   one `@unchecked Sendable` `RealtimeState` guarded by `os_unfair_lock`, with tiny critical sections
   and no allocation. `prearm()` pays graph setup cost ahead of the user pressing the key,
   except with a Bluetooth microphone: an idle input node alone puts the headphones in call quality,
-  so nothing holds the input between dictations.
+  so nothing holds the input between dictations. It also waits for the microphone permission, because
+  reading the input node without it shows the system prompt and blocks the main thread.
 - `Core/TranscriptionEngine` — the backend protocol (`warmUp` / `transcribe` / `currentModelName`).
   Three implementations, chosen per `ModelDescriptor.backend` by `AppCoordinator.makeEngine`:
   `WhisperKitEngine` (CoreML/ANE), `ParakeetEngine` (FluidAudio, the default model) and `CohereEngine`

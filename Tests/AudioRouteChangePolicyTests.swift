@@ -241,12 +241,30 @@ final class InputSelectionPolicyTests: XCTestCase {
     }
 }
 
-/// Dictari must not hold a Bluetooth microphone between dictations (see `IdleInputDecision`).
+/// Dictari must not hold a Bluetooth microphone between dictations, nor touch any microphone before
+/// the user allows it (see `IdleInputDecision`).
 final class IdleInputDecisionTests: XCTestCase {
+    private func decide(allowed: Bool = true, defaultBluetooth: Bool, chosenBluetooth: Bool) -> IdleInputDecision {
+        IdleInputDecision.decide(
+            microphoneAllowed: allowed,
+            defaultInputIsBluetooth: defaultBluetooth,
+            chosenInputIsBluetooth: chosenBluetooth
+        )
+    }
+
     func testPreparesOnlyWhenNoBluetoothMicrophoneIsInvolved() {
-        XCTAssertEqual(IdleInputDecision.decide(defaultInputIsBluetooth: false, chosenInputIsBluetooth: false), .prepare)
-        XCTAssertEqual(IdleInputDecision.decide(defaultInputIsBluetooth: true, chosenInputIsBluetooth: false), .stayClosed)
-        XCTAssertEqual(IdleInputDecision.decide(defaultInputIsBluetooth: false, chosenInputIsBluetooth: true), .stayClosed)
-        XCTAssertEqual(IdleInputDecision.decide(defaultInputIsBluetooth: true, chosenInputIsBluetooth: true), .stayClosed)
+        XCTAssertEqual(decide(defaultBluetooth: false, chosenBluetooth: false), .prepare)
+        XCTAssertEqual(decide(defaultBluetooth: true, chosenBluetooth: false), .stayClosed)
+        XCTAssertEqual(decide(defaultBluetooth: false, chosenBluetooth: true), .stayClosed)
+        XCTAssertEqual(decide(defaultBluetooth: true, chosenBluetooth: true), .stayClosed)
+    }
+
+    func testNeverPreparesBeforeTheMicrophoneIsAllowed() {
+        for (defaultBluetooth, chosenBluetooth) in [(false, false), (true, false), (false, true), (true, true)] {
+            XCTAssertEqual(
+                decide(allowed: false, defaultBluetooth: defaultBluetooth, chosenBluetooth: chosenBluetooth),
+                .stayClosed
+            )
+        }
     }
 }
