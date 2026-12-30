@@ -3,6 +3,20 @@
     <channel>
         <title>Dictari</title>
         <item>
+            <title>1.2.0</title>
+            <pubDate>Tue, 29 Dec 2026 10:07:28 +0100</pubDate>
+            <sparkle:version>32</sparkle:version>
+            <sparkle:shortVersionString>1.2.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <enclosure url="https://github.com/martino-vigiani/dictari/releases/download/updates/Dictari-1.2.0.dmg" length="11523919" type="application/octet-stream" sparkle:edSignature="MddihNUtCgzqe5A5ikzSZUqqAe5pIKIzDOvN0JbhPxs6SbVRENIBGDaKujC6m6FTBOHC9/M8xXVw0wAvK+CYDw=="/>
+            <sparkle:deltas>
+                <enclosure url="https://github.com/martino-vigiani/dictari/releases/download/updates/Dictari32-31.delta" sparkle:deltaFrom="31" length="3350814" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="rJrfznD9G2Qfe5U4aj84sRz8E8V5bouK/lLTJYKdNXENPgzrQq0IvNg8+NlO8CPK/8Neu4ontaRA60GKNV9QDQ=="/>
+                <enclosure url="https://github.com/martino-vigiani/dictari/releases/download/updates/Dictari32-3.delta" sparkle:deltaFrom="3" length="6237642" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="977808" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="JircbegDFKjxtPMow/qfC+a7I+LopjpGoWb/ZCDeyyvtr8qs78ejXv7iYwsGWnJx1JWwNqbYt4w8jOHGjjzODA=="/>
+                <enclosure url="https://github.com/martino-vigiani/dictari/releases/download/updates/Dictari32-2.delta" sparkle:deltaFrom="2" length="6238758" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="977808" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="qoiV8b4bPDac1oKD3LaTDK9lZ5ClhBi+SkFJ4vOEnMziOVXy22u6czxGMMcICcFYXkthvgim+eDPCJ75oGc3Dw=="/>
+            </sparkle:deltas>
+        </item>
+        <item>
             <title>1.1.0</title>
             <pubDate>Fri, 23 Oct 2026 10:10:12 +0200</pubDate>
             <sparkle:version>31</sparkle:version>
