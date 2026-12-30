@@ -14,8 +14,7 @@
 # so https://github.com/<repo>/releases/latest/download/Dictari.dmg always resolves.
 #
 # Dictari 1.1.0 and earlier read the feed of the old martino-vigiani/dictari-updates repository.
-# Until that repository is archived, the script copies the new feed there too, so those installs
-# reach a version that reads this repository.
+# That repository was deleted on 30 December 2026: the mirroring step finds it gone and does nothing.
 #
 # For a same-Mac end-to-end test only:
 #   ALLOW_DEVELOPMENT_UPDATE=1 ./scripts/publish-update.sh 0.1.1 2

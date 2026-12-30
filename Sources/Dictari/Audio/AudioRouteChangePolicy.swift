@@ -168,6 +168,10 @@ enum InputBindingDecision {
 /// With a Bluetooth microphone, an `AVAudioEngine` whose input node merely exists (never started)
 /// makes macOS move the headphones from their music profile to the call profile, for every app.
 /// On 23/12/2026 that left AirPods Pro in call quality while Chrome played, with nothing recording.
+///
+/// Before the user has allowed the microphone, reading the input node makes macOS ask for it on the
+/// spot and blocks the main thread until the answer: at first launch that froze the app under a
+/// prompt covering the onboarding page that explains it.
 enum IdleInputDecision: Equatable, Sendable {
     /// Prepare the graph: the next dictation starts without the setup cost.
     case prepare
@@ -176,7 +180,11 @@ enum IdleInputDecision: Equatable, Sendable {
 
     /// The default input counts even when the user chose another microphone: the input node
     /// binds to the default first and is moved to the chosen one afterwards.
-    static func decide(defaultInputIsBluetooth: Bool, chosenInputIsBluetooth: Bool) -> IdleInputDecision {
-        defaultInputIsBluetooth || chosenInputIsBluetooth ? .stayClosed : .prepare
+    static func decide(
+        microphoneAllowed: Bool,
+        defaultInputIsBluetooth: Bool,
+        chosenInputIsBluetooth: Bool
+    ) -> IdleInputDecision {
+        !microphoneAllowed || defaultInputIsBluetooth || chosenInputIsBluetooth ? .stayClosed : .prepare
     }
 }
