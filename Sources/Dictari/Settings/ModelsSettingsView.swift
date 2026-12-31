@@ -7,6 +7,7 @@ struct ModelsSettingsView: View {
     @Environment(AppCoordinator.self) private var app
     // Bumped after a download/delete to re-read on-disk state in the rows.
     @State private var rev = 0
+    @State private var showsAdvanced = false
 
     var body: some View {
         SettingsScrollPane(
@@ -22,7 +23,14 @@ struct ModelsSettingsView: View {
             }
             .settingsSearchAnchor("models.transcriptionModel")
             ModelsFooterView(rev: rev)
+            SettingsAdvancedDisclosure(isExpanded: $showsAdvanced) {
+                LocalServerCard()
+                    .settingsSearchAnchor("localServer.card")
+            }
         }
+        // Open when it holds the model in use, which no row above would show as active.
+        .onAppear { if app.settings.data.usesLocalServer { showsAdvanced = true } }
+        .onSettingsSearchReveal(["localServer.card"]) { _ in showsAdvanced = true }
     }
 }
 
@@ -98,15 +106,15 @@ private struct ModelRow: View {
                         // State and capability are separate: ACTIVE/DEFAULT describes selection,
                         // while LIVE tells the user what the model can do before they choose it.
                         if isActive {
-                            Badge(text: LocalizedStringResource("ACTIVE", comment: "Model badge: the model in use"),
+                            ModelBadge(text: LocalizedStringResource("ACTIVE", comment: "Model badge: the model in use"),
                                   filled: true)
                                 .transition(.opacity)
                         } else if model.isDefault {
-                            Badge(text: LocalizedStringResource("DEFAULT", comment: "Model badge: the recommended model"))
+                            ModelBadge(text: LocalizedStringResource("DEFAULT", comment: "Model badge: the recommended model"))
                                 .transition(.opacity)
                         }
                         if model.supportsLiveTranscriptPreview {
-                            Badge(text: LocalizedStringResource(
+                            ModelBadge(text: LocalizedStringResource(
                                 "LIVE", comment: "Model badge: can show the transcript while you speak"))
                                 .help("Supports live transcript preview while recording")
                                 .accessibilityLabel("Supports live transcript preview")
@@ -262,7 +270,7 @@ private extension ModelDescriptor {
     }
 }
 
-private struct Badge: View {
+struct ModelBadge: View {
     let text: LocalizedStringResource
     var filled = false
     var body: some View {
@@ -315,7 +323,7 @@ private struct ModelDownloadProgress: View {
 /// Inline failure under a model row. Same field-grey surface as `SettingsNotice`, with a
 /// bold first line: the shared notice has no title slot, and the failure reads better
 /// split into what happened and what to do.
-private struct ModelFailureMessage: View {
+struct ModelFailureMessage: View {
     let title: String
     let message: String
 
@@ -359,7 +367,7 @@ private struct ModelFailureMessage: View {
 
 // MARK: - State indicator (active model)
 
-private struct ModelStateIndicator: View {
+struct ModelStateIndicator: View {
     let state: ModelState
 
     var body: some View {
@@ -409,6 +417,7 @@ private struct ModelStateIndicator: View {
 // MARK: - Footer
 
 private struct ModelsFooterView: View {
+    @Environment(AppCoordinator.self) private var app
     let rev: Int
 
     /// Only complete models count: the leftovers of an interrupted download are not something
@@ -432,7 +441,11 @@ private struct ModelsFooterView: View {
                       comment: "Models footer: number of downloaded models and their total size"))
                 .contentTransition(.numericText())
                 .monoAnimation(Motion.snap, value: rev)
-            line("lock.shield", Text("Transcription runs on this Mac. Audio never leaves it."))
+            if app.settings.data.usesLocalServer {
+                line("lock.shield", Text("Audio goes to your local server. Dictari cannot see what it does with it."))
+            } else {
+                line("lock.shield", Text("Transcription runs on this Mac. Audio never leaves it."))
+            }
             line("waveform", Text("LIVE models can write as you speak in supported fields.",
                                   comment: "LIVE is the model badge shown above"))
         }

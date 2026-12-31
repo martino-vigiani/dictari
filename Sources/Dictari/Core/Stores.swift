@@ -246,7 +246,9 @@ final class SettingsStore {
         return out
     }
 
-    var activeModel: ModelDescriptor { ModelDescriptor.descriptor(for: data.activeModelID) }
+    var activeModel: ModelDescriptor {
+        data.usesLocalServer ? .localServer(data.localServer) : ModelDescriptor.descriptor(for: data.activeModelID)
+    }
 
     private func save() {
         guard !savingBlocked else { blockedMutation = true; return }

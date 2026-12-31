@@ -784,12 +784,13 @@ final class AppCoordinator {
     }
 
     /// Build the backend a descriptor asks for. Parakeet and Cohere run through FluidAudio,
-    /// everything else through WhisperKit.
+    /// Whisper through WhisperKit, and the user's own server through a loopback request.
     static func makeEngine(for desc: ModelDescriptor) -> any TranscriptionEngine {
         switch desc.backend {
         case .parakeet:
             return ParakeetEngine(displayName: desc.displayName, variant: desc.parakeetVariant ?? .v3)
         case .cohere: return CohereEngine(displayName: desc.displayName)
+        case .localServer: return LocalServerEngine(configuration: desc.server)
         case .whisperKit: return WhisperKitEngine(modelName: desc.whisperKitName)
         }
     }
@@ -798,14 +799,15 @@ final class AppCoordinator {
     /// completely ready. A failed or cancelled candidate leaves both the setting and the live
     /// transcriber untouched.
     func setActiveModel(_ desc: ModelDescriptor) async {
-        if settings.data.activeModelID == desc.id, modelState == .ready {
+        // Whole descriptors, not ids: every local server has the same id.
+        if settings.activeModel == desc, modelState == .ready {
             // Selecting the still-active model is also how the user can retract a queued switch.
             // Preserve that intent while another candidate is still warming so its later callback
             // cannot silently reinstate the obsolete selection.
             if modelPreparationTask != nil || modelPreparationLease.isActive
                 || pendingModel != nil || preparedModelActivation != nil {
                 stagePendingModel(desc)
-                if preparedModelActivation?.descriptor.id != desc.id {
+                if preparedModelActivation?.descriptor != desc {
                     preparedModelActivation = nil
                 }
             } else {
@@ -817,12 +819,12 @@ final class AppCoordinator {
               quarantinedInferenceGeneration == nil, quarantineRebuildTask == nil,
               modelPreparationTask == nil, !modelPreparationLease.isActive else {
             stagePendingModel(desc)
-            if preparedModelActivation?.descriptor.id != desc.id {
+            if preparedModelActivation?.descriptor != desc {
                 preparedModelActivation = nil
             }
             return
         }
-        if let prepared = preparedModelActivation, prepared.descriptor.id == desc.id {
+        if let prepared = preparedModelActivation, prepared.descriptor == desc {
             preparedModelActivation = nil
             clearPendingModel()
             commitPreparedModel(prepared)
@@ -831,6 +833,19 @@ final class AppCoordinator {
         preparedModelActivation = nil
         clearPendingModel()
         await prepareModel(desc, activateOnSuccess: true)
+    }
+
+    /// Try the server described by the settings form, and with `activate` switch to it. The same
+    /// check guards both: a server that does not answer never replaces a model that works.
+    /// Returns how long the server took.
+    func checkLocalServer(_ draft: LocalServerDraft, activate: Bool) async throws -> Duration {
+        let (configuration, keySource) = try draft.resolved(against: settings.data.localServer)
+        let elapsed = try await LocalServerClient.check(configuration, key: keySource)
+        guard activate else { return elapsed }
+        try Task.checkCancellation()
+        if case .new(let key) = keySource { try LocalServerKeychain.save(key, for: configuration.endpoint) }
+        await setActiveModel(.localServer(configuration))
+        return elapsed
     }
 
     /// Applies the last model selected during a recording after that recording has released its
@@ -868,7 +883,7 @@ final class AppCoordinator {
     private func activatePendingModelIfNeeded() {
         guard let descriptor = pendingModel else { return }
 
-        if let prepared = preparedModelActivation, prepared.descriptor.id == descriptor.id {
+        if let prepared = preparedModelActivation, prepared.descriptor == descriptor {
             clearPendingModel()
             preparedModelActivation = nil
             commitPreparedModel(prepared)
@@ -877,7 +892,7 @@ final class AppCoordinator {
 
         preparedModelActivation = nil
         clearPendingModel()
-        if settings.data.activeModelID == descriptor.id, modelState == .ready,
+        if settings.activeModel == descriptor, modelState == .ready,
            !quarantineReplacementGate.replacementRequired { return }
         guard modelPreparationLease.reserveDispatch() else {
             stagePendingModel(descriptor)
@@ -1002,7 +1017,7 @@ final class AppCoordinator {
             if activateOnSuccess {
                 // A newer tap wins over the operation that just completed. Otherwise commit only
                 // when no recording/inference can still be tied to the existing engine.
-                if let pendingModel, pendingModel.id != desc.id {
+                if let pendingModel, pendingModel != desc {
                     preparedModelActivation = nil
                 } else {
                     let prepared = PreparedModelActivation(descriptor: desc, engine: candidate)
@@ -1019,7 +1034,7 @@ final class AppCoordinator {
                         commitPreparedModel(prepared)
                     case .deferUntilIdle:
                         if pendingModel == nil { stagePendingModel(desc) }
-                        if pendingModel?.id == desc.id { preparedModelActivation = prepared }
+                        if pendingModel == desc { preparedModelActivation = prepared }
                     }
                 }
             } else if wasActive {
@@ -1049,7 +1064,7 @@ final class AppCoordinator {
             // A failed activation candidate is not automatically retried from its own pending
             // intent. Once the task releases its warm-up lease, a quarantined active engine gets
             // its one required rebuild instead; a later user action can retry the candidate.
-            if activateOnSuccess, pendingModel?.id == desc.id {
+            if activateOnSuccess, pendingModel == desc {
                 clearPendingModel()
             }
 
@@ -1095,6 +1110,14 @@ final class AppCoordinator {
 
     private func commitPreparedModel(_ prepared: PreparedModelActivation) {
         transcriber = prepared.engine
+        if let server = prepared.descriptor.server {
+            // A key nothing refers to any more: it was removed, or belonged to another address.
+            if let old = settings.data.localServer, old.keyRevision != nil,
+               server.keyRevision == nil || server.endpoint.origin != old.endpoint.origin {
+                LocalServerKeychain.delete(for: old.endpoint)
+            }
+            settings.data.localServer = server
+        }
         settings.data.activeModelID = prepared.descriptor.id
         modelState = .ready
         quarantineReplacementGate.freshEngineCommitted()
@@ -1966,11 +1989,12 @@ final class AppCoordinator {
                             language: sessionLanguage,
                             retryOf: job.retriedRecordingDate)
                 if let segment {
-                    // A timed-out engine is quarantined above; every later segment would fail the
-                    // same way, so the conversation ends rather than keep capturing into errors.
+                    // A timed-out engine is quarantined above, and a local server that failed
+                    // rarely comes back within a pause. Later segments would fail the same way, so
+                    // the conversation ends rather than keep capturing into errors.
                     self.conversationSegmentFailed(segment, recoveryTask: recoveryTask,
                                                    message: error.localizedDescription,
-                                                   endsConversation: Self.isTimeout(error))
+                                                   endsConversation: Self.isTimeout(error) || error is LocalServerError)
                     return
                 }
                 self.finishWithSavedRecovery(recoveryTask, message: error.localizedDescription,

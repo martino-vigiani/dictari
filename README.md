@@ -47,6 +47,8 @@ You can change the shortcut, or switch to push-to-talk (hold to record), in Sett
 - Optional live typing: text appears as you speak.
 - A local MCP server, so AI agents such as Claude Code, Codex or Cursor can search your dictations and meetings and suggest
   vocabulary fixes for you to approve. Off by default.
+- Your own model, if you already run one: any server on the same Mac that accepts OpenAI's
+  `/v1/audio/transcriptions` request. Dictari does not check its quality.
 - Per-app writing rules, spoken formatting and optional clean-up with Apple Intelligence.
 
 <p align="center">
@@ -58,6 +60,10 @@ You can change the shortcut, or switch to push-to-talk (hold to record), in Sett
 
 Your audio never leaves your Mac. Transcription, history and vocabulary all stay local.
 The only network traffic is downloading models and checking for updates.
+
+If you choose to use a transcription server of your own (Settings → Speech Engine → Advanced),
+Dictari sends the audio to that program, only on the same Mac. What the program then does with it
+is up to the program.
 
 ## Build from source
 

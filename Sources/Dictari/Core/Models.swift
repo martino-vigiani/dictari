@@ -1187,11 +1187,13 @@ struct Shortcut: Codable, Equatable, Sendable {
 // MARK: - Curated transcription models
 
 /// Which on-device backend runs a given model.
-/// Parakeet and Cohere go through FluidAudio; everything else through WhisperKit.
+/// Parakeet and Cohere go through FluidAudio, Whisper through WhisperKit. `localServer` is a
+/// program of the user's own on this Mac, not a model of Dictari's (`LocalServerEngine`).
 enum ModelBackend: String, Codable, Sendable {
     case whisperKit
     case parakeet
     case cohere
+    case localServer
 }
 
 /// A selectable transcription model. `whisperKitName` maps to a WhisperKit model identifier
@@ -1207,6 +1209,9 @@ struct ModelDescriptor: Identifiable, Equatable, Sendable {
     let note: String
     let isDefault: Bool
     var backend: ModelBackend = .whisperKit
+    /// Only for `.localServer`: which server and model. Part of the value, so that choosing a
+    /// different server counts as choosing a different model.
+    var server: LocalServerConfiguration? = nil
 
     /// Whether this model can publish changing hypotheses while recording. Keep this next to the
     /// backend capability so Settings never promises live UI that the active engine cannot run.
@@ -1282,6 +1287,17 @@ struct ModelDescriptor: Identifiable, Equatable, Sendable {
                                      comment: "Model note; keep the model name Whisper Large v3 Turbo"),
                         isDefault: false),
     ]
+
+    static let localServerID = "local-server"
+
+    /// The user's own server. Not in `curated`: Dictari neither recommends nor measured it, and
+    /// has no files of it to download, verify or delete.
+    static func localServer(_ configuration: LocalServerConfiguration?) -> ModelDescriptor {
+        ModelDescriptor(id: localServerID,
+                        displayName: String(localized: "Local server", comment: "Model name: the user's own transcription server on this Mac"),
+                        whisperKitName: "", approxSizeMB: 0, speed: 0, accuracy: 0, note: "",
+                        isDefault: false, backend: .localServer, server: configuration)
+    }
 
     static func descriptor(for id: String) -> ModelDescriptor {
         curated.first(where: { $0.id == id }) ?? curated.first(where: { $0.isDefault })!
@@ -1475,6 +1491,24 @@ struct SettingsData: Codable, Equatable, Sendable {
     /// decode and silently reset the user to factory defaults. Optionals decode to `nil`
     /// instead, and `nil` reads as "not migrated yet".
     var didMigrateToParakeetDefault: Bool?
+    /// The user's own transcription server. Kept while another model is in use, so going back to
+    /// it takes one click. The key itself is in the Keychain (`LocalServerKeychain`).
+    var localServerAddress: String?
+    var localServerModel: String?
+    var localServerKeyRevision: String?
+    /// Checked again on every read: an address edited by hand in settings.json gets no exception.
+    var localServer: LocalServerConfiguration? {
+        get {
+            try? LocalServerConfiguration(address: localServerAddress ?? "", model: localServerModel ?? "",
+                                          keyRevision: localServerKeyRevision)
+        }
+        set {
+            localServerAddress = newValue?.address
+            localServerModel = newValue?.model
+            localServerKeyRevision = newValue?.keyRevision
+        }
+    }
+    var usesLocalServer: Bool { activeModelID == ModelDescriptor.localServerID }
 
     // Stats
     var assumedTypingWPM = 40
