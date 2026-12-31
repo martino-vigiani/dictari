@@ -1559,6 +1559,8 @@ final class AppCoordinator {
         let stopTime = job.stopTime
         let submitToken = job.submitToken
         let recoveryTask = job.recoveryTask
+        // Read before the first suspension: the next recording overwrites it.
+        let speechLevel = lastSpeechLevel
         // Frozen with the recording: a settings change applies to the next dictation, never
         // halfway through this one.
         let sessionLanguage = context.language
@@ -1634,7 +1636,7 @@ final class AppCoordinator {
                 // only changes delivery; history retains this original for comparison/recovery.
                 // Confident words get exactly the strict rules; only words the engine itself
                 // was unsure of may take the looser, sound-alike vocabulary match.
-                let confidenceCorrection = self.vocabulary.corrector.correct(output)
+                let confidenceCorrection = self.vocabulary.correct(output)
                 // Spoken commands ("virgola", "a capo") are opt-in: converting words to
                 // punctuation silently rewrites prose for anyone who didn't ask for it.
                 let trimmed = DictationText.finish(
@@ -1655,7 +1657,10 @@ final class AppCoordinator {
                 // A recording that is already in History is never a mis-tap, and line breaks alone
                 // are no transcript of it: only the user deletes it.
                 let isRetry = job.retriedRecording != nil
-                if !isRetry, AccidentalSession.isAccidental(duration: duration, transcriptIsEmpty: trimmed.isEmpty) {
+                let isNoiseWord = segment == nil && AccidentalSession.isNoiseWord(
+                    output.text, duration: duration, speechLevel: speechLevel)
+                if !isRetry, isNoiseWord
+                    || AccidentalSession.isAccidental(duration: duration, transcriptIsEmpty: trimmed.isEmpty) {
                     // Nothing said in a brief open-and-close: close as quietly as a mis-tap.
                     self.pendingRecoveryTask = nil
                     self.deleteSavedRecovery(recoveryTask)
@@ -3540,7 +3545,7 @@ final class AppCoordinator {
                     )
                 }
                 guard !Task.isCancelled, self.finishInference(activeInference) else { return }
-                let confidenceCorrection = self.vocabulary.corrector.correct(output)
+                let confidenceCorrection = self.vocabulary.correct(output)
                 // The same text steps as a dictation. The target app is unknown, so its profile's
                 // ending is left out.
                 let trimmed = DictationText.finish(

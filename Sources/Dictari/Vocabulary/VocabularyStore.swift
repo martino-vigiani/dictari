@@ -177,6 +177,13 @@ final class VocabularyStore {
         lookUpOrdinaryWords()
     }
 
+    /// The dictation path: `corrector.correct` with the dictionaries at hand for the words the
+    /// engine was unsure of. They are consulted only when such a word is about to be rewritten,
+    /// about a millisecond the first time and nothing afterwards.
+    func correct(_ output: TranscriptionOutput) -> ConfidenceCorrection {
+        corrector.correct(output) { isOrdinaryWord?($0) ?? false }
+    }
+
     private func lookUpOrdinaryWords() {
         ordinaryWordLookup?.cancel()
         guard let isOrdinaryWord else { return }

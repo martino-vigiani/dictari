@@ -27,6 +27,8 @@ final class BackgroundTranscriptionSession: @unchecked Sendable {
     /// FluidAudio's `ASRConstants.minimumRequiredSamples` at 16 kHz (300 ms). Kept as a
     /// constant so this engine-agnostic session does not import FluidAudio.
     static let minimumDecodeSamples = 4_800
+    /// A tail shorter than this (3 s) is decoded with the phrase before it, never alone.
+    static let minimumTailSamples = 3 * 16_000
     /// One Parakeet window. Up to here, decoding the last phrase again costs a single pass.
     private static let longPhraseSamples = 15 * 16_000
 
@@ -175,10 +177,13 @@ final class BackgroundTranscriptionSession: @unchecked Sendable {
                 // phrase + 149 ms of room noise). Padding the slice is not the answer: alone,
                 // that noise decodes as "Yeah.". Re-decode the last phrase with it instead, so
                 // the model hears it in context exactly as the batch path would.
-                if samples.count - start < Self.minimumDecodeSamples, let last = phraseStarts.last {
+                // Longer tails need it too: up to a second or so of room noise or a key click
+                // also decodes as "Yeah.", "Mm-hmm." or "Okay." when nothing comes before it
+                // (31 Dec 2026: 18 of 40 real noise tails alone, none of 40 in context).
+                if samples.count - start < Self.minimumTailSamples, let last = phraseStarts.last {
                     // A long phrase takes several model windows, and stop would wait for all of
                     // them again just to hear room noise that already counted as a pause.
-                    if start - last > Self.longPhraseSamples, 
+                    if start - last > Self.longPhraseSamples,
                        BackgroundPhraseSegmenter.isQuiet(samples[start...], after: samples[last..<start]) {
                         return TranscriptionOutput.joined(phrases)
                     }

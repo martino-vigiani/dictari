@@ -8,7 +8,7 @@ final class BackgroundTranscriptionTests: XCTestCase {
     func testCompletedPhraseIsReusedAndUnpumpedLastSyllableIsDecoded() async throws {
         let engine = RecordingBackgroundEngine()
         let phrase = speech + pause
-        let tail = [Float](repeating: 0.12, count: BackgroundTranscriptionSession.minimumDecodeSamples)
+        let tail = [Float](repeating: 0.12, count: BackgroundTranscriptionSession.minimumTailSamples)
         let session = BackgroundTranscriptionSession(engine: engine, language: "it")
         session.append(phrase, at: 0)
         try await engine.waitForCalls(1)
@@ -23,7 +23,7 @@ final class BackgroundTranscriptionTests: XCTestCase {
         let engine = RecordingBackgroundEngine()
         let first = speech + pause
         let second = speech.map { $0 * 2 } + pause
-        let tail = [Float](repeating: 0.07, count: 5_137)
+        let tail = [Float](repeating: 0.07, count: 50_137)
         let session = BackgroundTranscriptionSession(engine: engine, language: "de")
         session.append(first, at: 0)
         try await engine.waitForCalls(1)
@@ -62,6 +62,21 @@ final class BackgroundTranscriptionTests: XCTestCase {
         XCTAssertTrue(engine.calls.map(\.samples) == [first, second, second + tail],
                       "the short tail was not decoded together with the phrase before it")
         XCTAssertTrue(engine.calls.allSatisfy { $0.samples.count >= BackgroundTranscriptionSession.minimumDecodeSamples })
+    }
+
+    /// Room noise and key clicks of 300 ms to a second or so decode as "Yeah." on their own.
+    func testShortTailAboveTheModelMinimumIsNeverDecodedAlone() async throws {
+        for count in [4_800, 11_200, BackgroundTranscriptionSession.minimumTailSamples - 1] {
+            let engine = RecordingBackgroundEngine()
+            let phrase = speech + pause
+            let tail = [Float](repeating: 0.004, count: count)
+            let session = BackgroundTranscriptionSession(engine: engine, language: "it")
+            session.append(phrase, at: 0)
+            try await engine.waitForCalls(1)
+            let text = try await session.finish(samples: phrase + tail)
+            XCTAssertEqual(text, "phrase2", "\(count)")
+            XCTAssertTrue(engine.calls.map(\.samples) == [phrase, phrase + tail], "\(count)")
+        }
     }
 
     // Decoding a 20 s phrase again takes several model windows, all of them after stop.
@@ -190,7 +205,7 @@ final class BackgroundTranscriptionTests: XCTestCase {
     func testStopWhileBackgroundDecodeIsRunningSerializesTheTail() async throws {
         let engine = RecordingBackgroundEngine(mode: .holdFirst)
         let phrase = speech + pause
-        let tail = [Float](repeating: 0.08, count: BackgroundTranscriptionSession.minimumDecodeSamples)
+        let tail = [Float](repeating: 0.08, count: BackgroundTranscriptionSession.minimumTailSamples)
         let session = BackgroundTranscriptionSession(engine: engine, language: "it")
         session.append(phrase, at: 0)
         try await engine.waitForCalls(1)

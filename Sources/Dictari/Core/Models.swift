@@ -841,6 +841,21 @@ enum AccidentalSession {
         transcriptIsEmpty && duration < quietTapSeconds
     }
 
+    /// Under this level (0...1 voice meter) a brief session that reads as one of `noiseWords` held
+    /// no voice. In the owner's history (Aug-Dec 2026) 9 of 11 invented "Yeah." measured
+    /// 0.10-0.13, and the quietest real short word 0.22.
+    static let noiseWordSpeechLevel: Float = 0.15
+    /// What Parakeet writes for a key click or room noise with no speech around it.
+    private static let noiseWords: Set<String> = ["yeah", "mm-hmm", "okay"]
+
+    /// Checked after transcription: a short, faint session that is only a word the model makes up.
+    /// - Parameter transcript: the engine's own text, before "Yeah." is repaired into "Sì.".
+    static func isNoiseWord(_ transcript: String, duration: Double, speechLevel: Float) -> Bool {
+        guard duration < quietTapSeconds, speechLevel < noiseWordSpeechLevel else { return false }
+        let edges = CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters)
+        return noiseWords.contains(transcript.trimmingCharacters(in: edges).lowercased())
+    }
+
     /// Peak amplitude under which a capture counts as digital silence.
     static let silencePeak: Float = 0.005
 }

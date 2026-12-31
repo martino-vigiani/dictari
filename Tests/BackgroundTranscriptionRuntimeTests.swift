@@ -57,7 +57,8 @@ final class BackgroundTranscriptionRuntimeTests: XCTestCase {
         XCTAssertEqual(result.components(separatedBy: "montagna").count - 1, 5,
                        "a repeated phrase was omitted or duplicated")
         XCTAssertLessThan(maximumMainActorDelay, 0.5, "main actor stalled during background inference")
-        XCTAssertLessThanOrEqual(measured.calls.reduce(0, +), samples.count,
+        // Stop may decode the last phrase again, with a short tail; nothing else twice.
+        XCTAssertLessThanOrEqual(measured.calls.dropLast().reduce(0, +), samples.count,
                                  "background decoding repeatedly processed the same audio")
         print("BACKGROUND_LONG_BENCH audio=\(Double(samples.count) / 16_000)s batch=\(batchSeconds)s stop=\(stopSeconds)s backgroundCalls=\(beforeStop) maxMainActorWait=\(maximumMainActorDelay)s calls=\(measured.timings)")
     }
@@ -119,8 +120,10 @@ final class BackgroundTranscriptionRuntimeTests: XCTestCase {
             // homophones: demanding a new spelling here confuses ASR accuracy with tail loss.
             XCTAssertEqual(streamedTail, batchTail, "last words differ from batch: \(streamed)")
             XCTAssertEqual(streamedTail.count, 3)
-            XCTAssertEqual(measured.calls.reduce(0) { $0 + $1 }, samples.count,
-                           "audio was skipped or redundantly decoded")
+            // Stop may decode the last phrase again, with a short tail; nothing else twice.
+            XCTAssertGreaterThanOrEqual(measured.calls.reduce(0, +), samples.count, "audio was skipped")
+            XCTAssertLessThanOrEqual(measured.calls.dropLast().reduce(0, +), samples.count,
+                                     "audio was redundantly decoded")
             XCTAssertLessThan(measured.calls.last ?? samples.count, samples.count,
                               "stop decoded the full recording again")
             print("BACKGROUND_BENCH language=\(language) audio=\(Double(samples.count) / 16_000)s batch=\(batchSeconds)s stop=\(stopSeconds)s backgroundCalls=\(beforeStop) calls=\(measured.calls) callSeconds=\(measured.timings) recall=\(recall) batchRecall=\(batchRecall) batchTail=\(batchTail) streamedTail=\(streamedTail)")

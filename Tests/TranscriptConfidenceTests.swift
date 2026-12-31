@@ -256,7 +256,7 @@ final class TranscriptConfidenceTests: XCTestCase {
         let speech = [Float](repeating: 0.03, count: 16_000 * 3)
         let pause = [Float](repeating: 0, count: 7_200)
         let phrase = speech + pause
-        let tail = [Float](repeating: 0.2, count: BackgroundTranscriptionSession.minimumDecodeSamples)
+        let tail = [Float](repeating: 0.2, count: BackgroundTranscriptionSession.minimumTailSamples)
         let session = BackgroundTranscriptionSession(engine: engine, language: "it")
         session.append(phrase, at: 0)
         try await engine.waitForCalls(1)
