@@ -427,7 +427,7 @@ final class AppCoordinator {
     /// repaint a newer session.
     private var activeDeliveryRecoveryID: UUID?
     /// Owns one inference lease from recording start through finalization/cancellation.
-    private var backgroundSession: BackgroundTranscriptionSession?
+    private var backgroundSession: (any IncrementalTranscriptionSession)?
     /// Mutually exclusive with `backgroundSession`; its partials may drive pill preview and the
     /// reversible focused-field session, but never have final-delivery authority.
     private var streamingSession: ActiveStreamingSession?
@@ -1529,7 +1529,7 @@ final class AppCoordinator {
         let shouldAutoPaste: Bool
         let submitToken: DeferredSubmitToken?
         let recoveryTask: Task<UUID?, Never>
-        let backgroundSession: BackgroundTranscriptionSession?
+        let backgroundSession: (any IncrementalTranscriptionSession)?
         let streamingSession: ActiveStreamingSession?
         let recordingInference: ActiveInference?
         let stageTiming: DictationStageTiming?
@@ -2055,8 +2055,8 @@ final class AppCoordinator {
         guard audio.streamsSamples, streamingSession == nil, backgroundSession == nil else { return }
         let inference = beginInference(engine: engine)
         let generation = inference.generation
-        backgroundSession = BackgroundTranscriptionSession(
-            engine: engine, language: language,
+        backgroundSession = engine.makeBackgroundSession(
+            language: language,
             onFinished: { [weak self] in
                 Task { @MainActor [weak self] in
                     self?.inferenceOperationDidFinish(generation)

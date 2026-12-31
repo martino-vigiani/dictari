@@ -83,22 +83,30 @@ final actor CohereEngine: TranscriptionEngine {
     // actor's isolation domain. The decode loop checks for cancellation at every token, so a
     // dictation the deadline gave up on returns, and leaves quarantine, within one encoder pass.
     nonisolated func transcribe(samples: [Float], language: String) async throws -> String {
+        try await transcribe(samples: samples, language: language, reuse: nil)
+    }
+
+    /// `reuse` remembers the windows of one recording that is read more than once as it grows.
+    private nonisolated func transcribe(
+        samples: [Float], language: String, reuse: CohereWindowReuseContext?
+    ) async throws -> String {
         guard let loaded else { throw TranscriptionError.notReady }
         guard !samples.isEmpty else { return "" }
 
         let hint = Self.languageHint(for: language, spoken: SpokenLanguages.current.withLock { $0 })
-        func decode(_ audio: [Float]) async throws -> (text: String, lostItsEnd: Bool) {
+        func decode(_ audio: [Float], reuse: CohereWindowReuseContext? = nil) async throws -> (text: String, lostItsEnd: Bool) {
             // Up to 35 s is one window; longer audio is cut every 30 s and stitched on the 5 s
             // overlap. `language` defaults to English in FluidAudio, so it is always passed.
             // Verbatim: Dictari delivers what was said.
             let result = try await loaded.pipeline.transcribeLong(
-                audio: audio, models: loaded.models, language: hint, transcriptMode: .verbatim
+                audio: audio, models: loaded.models, language: hint, transcriptMode: .verbatim,
+                reuse: reuse
             )
             return (result.text.trimmingCharacters(in: .whitespacesAndNewlines), result.cappedWindows > 0)
         }
 
         do {
-            let whole = try await decode(samples)
+            let whole = try await decode(samples, reuse: reuse)
             guard whole.lostItsEnd else { return whole.text }
             // A window writes at most 251 tokens, and FluidAudio drops what does not fit. Fast
             // speech full of numbers gets there in under 35 s, so read it again in short pieces.
@@ -162,17 +170,40 @@ final actor CohereEngine: TranscriptionEngine {
     /// floor is Parakeet's, so a mis-tap is treated the same with either model.
     nonisolated var minimumSamples: Int { BackgroundTranscriptionSession.minimumDecodeSamples }
 
-    /// Nothing is decoded while the user speaks, so the wait grows with the recording: 10 minutes
-    /// took 16 s on a busy M5. A fixed 30 s would fail a long recording, and its Retry, every time.
+    /// A Retry, a conversation or a window that failed early reads the whole recording after stop:
+    /// 10 minutes took 16 s on a busy M5. A fixed 30 s would fail a long one every time.
     nonisolated func inferenceLimit(sampleCount: Int) -> Duration {
         .seconds(30 + sampleCount / (10 * 16_000))
     }
 
-    // `supportsStreaming` and `supportsBackgroundTranscription` stay at the protocol's `false`.
-    // Every pass costs a whole 35 s window, so re-transcribing for a live preview is ruinous, and
-    // phrases decoded one by one are short clips with less context, where this model invents
-    // text. Neither has been measured. The price is a wait after a long dictation, which the
-    // model's note in Settings mentions.
+    // `supportsStreaming` stays at the protocol's `false`: every pass costs a whole 35 s window, so
+    // re-transcribing for a live preview is ruinous.
+
+    /// Full windows are decoded while the user speaks, never single phrases: those are short clips
+    /// with less context, where this model invents text. The text is the same; the wait after two
+    /// minutes of speech went from 2.5 s to 0.6 s (docs/research/2026-12-31-model-benchmark.md).
+    nonisolated var supportsBackgroundTranscription: Bool { true }
+
+    /// The most `CohereWindowReuseContext` can remember: 16 minutes of speech. What comes after is
+    /// read at stop.
+    private static let rememberedWindows = 32
+
+    nonisolated func makeBackgroundSession(
+        language: String, onFinished: @escaping @Sendable () -> Void
+    ) -> any IncrementalTranscriptionSession {
+        let reuse = CohereWindowReuseContext(maximumEntries: Self.rememberedWindows)
+        // Named Japanese and Chinese are cut at pauses instead, in up to three pieces a minute:
+        // windows decoded early would not be the ones needed at stop.
+        let cutAtPauses = ["ja", "zh"].contains(SpokenLanguages.baseCode(language))
+        return WindowedTranscriptionSession(
+            windows: .init(limit: cutAtPauses ? 0 : Self.rememberedWindows),
+            decode: { [self] samples in
+                TranscriptionOutput.unscored(
+                    try await transcribe(samples: samples, language: language, reuse: reuse))
+            },
+            onFinished: onFinished
+        )
+    }
 
     // MARK: - Warm-up implementation
 

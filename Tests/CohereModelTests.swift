@@ -154,7 +154,7 @@ final class CohereModelTests: XCTestCase {
             guard case .notReady = error else { return XCTFail("expected notReady, got \(error)") }
         }
         XCTAssertFalse(cold.supportsStreaming)
-        XCTAssertFalse(cold.supportsBackgroundTranscription)
+        XCTAssertTrue(cold.supportsBackgroundTranscription, "full windows are decoded while speaking")
         XCTAssertThrowsError(try cold.startStream(language: "it"))
     }
 }
