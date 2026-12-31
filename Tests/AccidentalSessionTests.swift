@@ -55,4 +55,16 @@ final class AccidentalSessionTests: XCTestCase {
         XCTAssertFalse(AccidentalSession.isAccidental(duration: 4.0, transcriptIsEmpty: true))
         XCTAssertFalse(AccidentalSession.isAccidental(duration: 1.0, transcriptIsEmpty: false))
     }
+
+    /// 31 Dec 2026: a one-second tap with only room noise was pasted as "Yeah.".
+    func testABriefFaintYeahIsNoise() {
+        for text in ["Yeah. ", "yeah", "Mm-hmm.", "Okay."] {
+            XCTAssertTrue(AccidentalSession.isNoiseWord(text, duration: 1.02, speechLevel: 0.115), text)
+        }
+        XCTAssertFalse(AccidentalSession.isNoiseWord("Yeah.", duration: 0.63, speechLevel: 0.235), "spoken")
+        XCTAssertFalse(AccidentalSession.isNoiseWord("Yeah.", duration: 2, speechLevel: 0.115), "not a tap")
+        for text in ["No.", "Sì.", "Yeah, no.", ""] {
+            XCTAssertFalse(AccidentalSession.isNoiseWord(text, duration: 1, speechLevel: 0.115), text)
+        }
+    }
 }

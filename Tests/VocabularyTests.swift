@@ -257,6 +257,38 @@ final class VocabularyTests: XCTestCase {
         XCTAssertEqual(store.corrector.correct("la marca, la lana, lene"), "la marca, la lana, Lena")
     }
 
+    /// 28 Dec 2026: "si sente" came out as "si Sonnet" three times in one dictation. Same
+    /// consonants, one vowel apart, but not in the same places.
+    func testAWordWithItsVowelsElsewhereIsNotAMishearing() {
+        let c = corrector(VocabularyTerm(text: "Sonnet"))
+        for text in ["si sente bene", "ma sente che", "la santo", "una sonata"] {
+            XCTAssertEqual(c.correct(text), text)
+        }
+        XCTAssertEqual(c.correct("usa sonet, sonnat o sennet"), "usa Sonnet, Sonnet o Sonnet")
+    }
+
+    /// The looser rule for words the engine was unsure of reaches "sente" too: there the
+    /// dictionaries decide.
+    @MainActor
+    func testAnUncertainOrdinaryWordIsNotRewrittenIntoATermThatSoundsAlike() {
+        func unsure(_ word: String, in text: String) -> TranscriptionOutput {
+            TranscriptionOutput(text: text, words: text.split(separator: " ").map {
+                TranscribedWord(text: String($0), confidence: $0 == word ? 0.3 : 0.95)
+            })
+        }
+        let store = VocabularyStore(terms: [VocabularyTerm(text: "Sonnet")])
+        XCTAssertEqual(store.correct(unsure("sente", in: "si sente bene")).text, "si Sonnet bene")
+        store.protectOrdinaryWords { ["sente", "santé"].contains($0) }
+        XCTAssertEqual(store.correct(unsure("sente", in: "si sente bene")).text, "si sente bene")
+        // Known only with its accent, which matching folds away.
+        XCTAssertEqual(store.correct(unsure("santé", in: "la santé prima")).text, "la santé prima")
+        // A real mishearing is no word, and "Heard as" still beats the dictionary.
+        XCTAssertEqual(store.correct(unsure("sunnet", in: "usa sunnet qui")).text, "usa Sonnet qui")
+        let forced = VocabularyStore(terms: [VocabularyTerm(text: "Sonnet", alternatives: ["sente"])])
+        forced.protectOrdinaryWords { $0 == "sente" }
+        XCTAssertEqual(forced.correct(unsure("sente", in: "usa sente qui")).text, "usa Sonnet qui")
+    }
+
     // MARK: - Multi-word phrases
 
     func testCorrectsAMultiWordPhrase() {

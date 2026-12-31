@@ -97,8 +97,6 @@ struct VocabularyCorrector: Sendable {
         let words: [String]
         /// Consonant skeletons of `words`, one per word.
         let skeletons: [String]
-        /// Vowel sequences of `words`, one per word.
-        let vowelSeqs: [String]
         /// Sound-class consonant keys of `words` (see `phonetic`), used only for words the
         /// engine was unsure of. Empty for alternatives, which are never stretched.
         var looseKeys: [String] = []
@@ -150,8 +148,8 @@ struct VocabularyCorrector: Sendable {
     /// meant; it is never fuzzily rewritten into a different term.
     private let protectedSpellings: Set<String>
     /// Dictionary words within the fuzzy rule's reach of a term ("marca" next to Marco), folded.
-    /// A model that was sure heard those right; "Heard as" and the loose pass, for words it was
-    /// not sure of, may still rewrite them.
+    /// A model that was sure heard those right; only "Heard as" may still rewrite them. The loose
+    /// pass asks about its own words when it needs to (`isOrdinaryWord` in `correct`).
     private let ordinaryWords: Set<String>
 
     // MARK: Init
@@ -174,7 +172,6 @@ struct VocabularyCorrector: Sendable {
                 replacement: canonical,
                 words: words,
                 skeletons: words.map(Self.skeleton),
-                vowelSeqs: words.map(Self.vowels),
                 affixes: affixes,
                 replacementAffixes: affixes
             )
@@ -199,7 +196,6 @@ struct VocabularyCorrector: Sendable {
                         replacement: canonical,
                         words: altWords,
                         skeletons: altWords.map(Self.skeleton),
-                        vowelSeqs: altWords.map(Self.vowels),
                         affixes: altAffixes,
                         replacementAffixes: affixes
                     )
@@ -284,9 +280,14 @@ struct VocabularyCorrector: Sendable {
     /// below it may additionally match a vocabulary term through sound-class equivalence (see
     /// `looseMatches`). The result also lists the uncertain words as they read in the corrected
     /// text — replacements included — so History can point at them.
+    ///
+    /// `isOrdinaryWord` is asked only about an uncertain word that is about to be rewritten by
+    /// sound: "sente" is as close to Sonnet as a real mishearing is, and only a dictionary can
+    /// tell. Its neighbours are too many to look up beforehand as the strict rule does.
     func correct(
         _ output: TranscriptionOutput,
-        threshold: Float = TranscriptConfidence.uncertainThreshold
+        threshold: Float = TranscriptConfidence.uncertainThreshold,
+        isOrdinaryWord: (String) -> Bool = { _ in false }
     ) -> ConfidenceCorrection {
         var uncertain: [(range: Range<String.Index>, confidence: Float)] = []
         if output.hasConfidence {
@@ -296,7 +297,8 @@ struct VocabularyCorrector: Sendable {
                 uncertain.append((range, confidence))
             }
         }
-        let result = run(output.text, uncertain: uncertain, threshold: threshold)
+        let result = run(output.text, uncertain: uncertain, threshold: threshold,
+                         isOrdinaryWord: isOrdinaryWord)
         return ConfidenceCorrection(
             text: result.text, uncertainWords: result.uncertain, corrections: result.corrections
         )
@@ -316,7 +318,8 @@ struct VocabularyCorrector: Sendable {
     private func run(
         _ transcript: String,
         uncertain: [(range: Range<String.Index>, confidence: Float)] = [],
-        threshold: Float = TranscriptConfidence.uncertainThreshold
+        threshold: Float = TranscriptConfidence.uncertainThreshold,
+        isOrdinaryWord: (String) -> Bool = { _ in false }
     ) -> RunResult {
         guard !transcript.isEmpty else { return RunResult(text: transcript, corrections: []) }
         // No vocabulary: the text is untouched, but unsure words are still worth reporting.
@@ -332,10 +335,9 @@ struct VocabularyCorrector: Sendable {
         let scan = Self.split(transcript, recordingRanges: tracking)
         guard !scan.words.isEmpty else { return RunResult(text: transcript, corrections: []) }
 
-        // One skeleton/vowel pass per transcript word, up front. The fuzzy matcher used to
-        // recompute both once per candidate pattern for the same word.
+        // One skeleton pass per transcript word, up front. The fuzzy matcher used to
+        // recompute it once per candidate pattern for the same word.
         let skeletons = fuzzyByFirstSkeleton.isEmpty ? [] : scan.normalized.map(Self.skeleton)
-        let vowelSeqs = fuzzyByFirstSkeleton.isEmpty ? [] : scan.normalized.map(Self.vowels)
 
         // Confidence per transcript word: the weakest engine word overlapping it. Only
         // uncertain words are recorded; nil means "use the strict rules only".
@@ -376,8 +378,8 @@ struct VocabularyCorrector: Sendable {
         while index < scan.words.count {
             var start = out.utf8.count
             let length: Int
-            if let hit = match(at: index, in: scan, skeletons: skeletons, vowelSeqs: vowelSeqs,
-                               confidence: wordConfidence, loose: loose) {
+            if let hit = match(at: index, in: scan, skeletons: skeletons,
+                               confidence: wordConfidence, loose: loose, isOrdinaryWord: isOrdinaryWord) {
                 var original = Self.join(scan, from: index, count: hit.length)
                 // The replacement brings its own symbols: take over the ones already there, or
                 // "C++" would grow to "C++++".
@@ -458,8 +460,9 @@ struct VocabularyCorrector: Sendable {
     /// Within each pass the longest phrase wins. The loose pass runs last and only for words
     /// the engine flagged as uncertain.
     private func match(
-        at index: Int, in scan: Scan, skeletons: [String], vowelSeqs: [String],
-        confidence: [Float?], loose: [(key: String, vowels: String)]
+        at index: Int, in scan: Scan, skeletons: [String],
+        confidence: [Float?], loose: [(key: String, vowels: String)],
+        isOrdinaryWord: (String) -> Bool
     ) -> (text: String, length: Int, pattern: Pattern)? {
         // Pass 1 — exact, ignoring case and diacritics. Covers both the canonical spelling
         // ("dictari" → "Dictari", "pero" → "però") and the mishearings the user recorded.
@@ -499,7 +502,7 @@ struct VocabularyCorrector: Sendable {
                     .joined(separator: " ")
                 guard !protectedSpellings.contains(joined) else { continue }
                 guard fuzzyMatches(scan, at: index, pattern: pattern,
-                                   skeletons: skeletons, vowelSeqs: vowelSeqs) else { continue }
+                                   skeletons: skeletons) else { continue }
                 return (cased(pattern.replacement, like: scan, from: index, count: pattern.wordCount),
                         pattern.wordCount, pattern)
             }
@@ -512,7 +515,8 @@ struct VocabularyCorrector: Sendable {
                     .joined(separator: " ")
                 guard !protectedSpellings.contains(joined) else { continue }
                 guard looseMatches(scan, at: index, pattern: pattern,
-                                   confidence: confidence, loose: loose) else { continue }
+                                   confidence: confidence, loose: loose,
+                                   isOrdinaryWord: isOrdinaryWord) else { continue }
                 return (cased(pattern.replacement, like: scan, from: index, count: pattern.wordCount),
                         pattern.wordCount, pattern)
             }
@@ -534,24 +538,31 @@ struct VocabularyCorrector: Sendable {
     ///   uncertainty is what licenses going beyond the confusable `a e o` / `i y` classes;
     /// - words shorter than four letters and anything the user wrote down as a spelling
     ///   (`protectedSpellings`) are never touched; alternatives are never stretched;
+    /// - a word the dictionaries know ("sente" next to Sonnet) is never touched: being unsure of
+    ///   a real word is not evidence for a term;
     /// - in a multi-word phrase at most one word may be loose, and the rest must be exact.
     private func looseMatches(
         _ scan: Scan, at index: Int, pattern: Pattern,
-        confidence: [Float?], loose: [(key: String, vowels: String)]
+        confidence: [Float?], loose: [(key: String, vowels: String)],
+        isOrdinaryWord: (String) -> Bool
     ) -> Bool {
-        var looseWords = 0
+        var looseWord: Int?
         for i in 0..<pattern.wordCount {
             let position = index + i
             if scan.normalized[position] == pattern.words[i] { continue }
-            looseWords += 1
-            guard looseWords <= 1 else { return false }
+            guard looseWord == nil else { return false }
+            looseWord = position
             guard confidence[position] != nil else { return false }
             guard scan.normalized[position].count >= Rules.minimumFuzzyLength else { return false }
             guard loose[position].key == pattern.looseKeys[i],
                   loose[position].key.count >= Rules.minimumLooseKeyLength else { return false }
             guard Self.withinOneEdit(loose[position].vowels, pattern.looseVowels[i]) else { return false }
         }
-        return looseWords == 1
+        guard let looseWord else { return false }
+        // Last, because it may ask the spell checker. The spelling as written too: folding takes
+        // the accent off "però", and without it that is no word.
+        return !isOrdinaryWord(scan.normalized[looseWord])
+            && !isOrdinaryWord(scan.words[looseWord].lowercased())
     }
 
     /// Whether the transcript has a window for `pattern` at `index` whose words are joinable into
@@ -593,8 +604,9 @@ struct VocabularyCorrector: Sendable {
     /// - the **consonant skeleton must be identical** (after folding accents and collapsing
     ///   doubled letters). "Martina" and "Martino" are both `mrtn`; "marina" is `mrn`, so a
     ///   genuinely different word is rejected before any distance is computed;
-    /// - the vowel sequences must have the **same length** and differ in **at most one**
-    ///   position — a dropped or added syllable is a different word;
+    /// - with doubled consonants undone, the words must have the **same length** and differ in
+    ///   **at most one** letter, a vowel — a dropped, added or moved vowel is a different word
+    ///   ("sente" is not a misheard "Sonnet");
     /// - the one differing vowel pair must be **confusable**: any two of `a e o`, or `i`/`y`.
     ///   This is the actual failure mode being fixed. An unstressed final mid/low vowel is
     ///   what the model flips ("Martino" → "Martina"); `/i/` and `/u/` are high vowels and
@@ -607,7 +619,7 @@ struct VocabularyCorrector: Sendable {
     /// A zero-vowel-difference match is still possible and means the words differ only by a
     /// doubled letter ("Dictarri" → "Dictari").
     private func fuzzyMatches(
-        _ scan: Scan, at index: Int, pattern: Pattern, skeletons: [String], vowelSeqs: [String]
+        _ scan: Scan, at index: Int, pattern: Pattern, skeletons: [String]
     ) -> Bool {
         var fuzzyWords = 0
         for i in 0..<pattern.wordCount {
@@ -619,13 +631,15 @@ struct VocabularyCorrector: Sendable {
             guard skeletons[index + i] == pattern.skeletons[i] else { return false }
             guard !ordinaryWords.contains(word) else { return false }
 
-            let a = Array(vowelSeqs[index + i])
-            let b = Array(pattern.vowelSeqs[i])
+            // Letter by letter, not vowels against vowels: "sente" and "sonet" have the same
+            // consonants and nearly the same vowels, but in different places.
+            let a = Self.undoubled(word)
+            let b = Self.undoubled(pattern.words[i])
             guard a.count == b.count else { return false }
 
             var differing: (Character, Character)?
             for (x, y) in zip(a, b) where x != y {
-                if differing != nil { return false }   // more than one vowel differs
+                if differing != nil { return false }   // more than one letter differs
                 differing = (x, y)
             }
             if let (x, y) = differing, !Rules.confusable(x, y) { return false }
@@ -752,9 +766,11 @@ struct VocabularyCorrector: Sendable {
         return out
     }
 
-    /// The vowels of a word, in order.
-    static func vowels(_ normalized: String) -> String {
-        String(normalized.filter { Rules.vowels.contains($0) })
+    /// The letters of a word with doubled consonants written once.
+    private static func undoubled(_ normalized: String) -> [Character] {
+        var out: [Character] = []
+        for ch in normalized where ch != out.last || Rules.vowels.contains(ch) { out.append(ch) }
+        return out
     }
 
     /// Sound-class key and vowels of a normalised word, for the loose (uncertain-only) pass.
