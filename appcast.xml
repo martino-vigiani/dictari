@@ -3,6 +3,22 @@
     <channel>
         <title>Dictari</title>
         <item>
+            <title>1.2.2</title>
+            <pubDate>Thu, 31 Dec 2026 18:28:31 +0100</pubDate>
+            <sparkle:version>34</sparkle:version>
+            <sparkle:shortVersionString>1.2.2</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <enclosure url="https://github.com/martino-vigiani/dictari/releases/download/updates/Dictari-1.2.2.dmg" length="11526125" type="application/octet-stream" sparkle:edSignature="QUybLHmIZnOeWMP7dEdTvUMgO2ybC2Mqx5TrpgRHQWACgi6dHMU/+h1IS4VbWB2fUotmb6Qvzjfj9VwLsQMQDA=="/>
+            <sparkle:deltas>
+                <enclosure url="https://github.com/martino-vigiani/dictari/releases/download/updates/Dictari34-33.delta" sparkle:deltaFrom="33" length="696450" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976496" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="O4R9DR4cFRBBV9h78VIE+CV/0B+tcY2o4cwW3KJS02r5wahQGInOMT8JJ2MVK7R5JiqImim+4z4LXuzuL9S+CQ=="/>
+                <enclosure url="https://github.com/martino-vigiani/dictari/releases/download/updates/Dictari34-32.delta" sparkle:deltaFrom="32" length="757798" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976496" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="AXtwEuAjMdepFKB5X+jsEWTfwmBkgQABJG/0ImysVhWcqz3xQcdol9LDGbmllEGi17Zjt68MSQq7LsAKiZ5KAg=="/>
+                <enclosure url="https://github.com/martino-vigiani/dictari/releases/download/updates/Dictari34-31.delta" sparkle:deltaFrom="31" length="3342458" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="P4l71n/tWisNg8Fx4fp+SgfzsmVT82OTq/MBcrtfrLWc3qWaBRhog/GK2ea3hgcUWx6pfriAozOuvWuZVwaMDA=="/>
+                <enclosure url="https://github.com/martino-vigiani/dictari/releases/download/updates/Dictari34-3.delta" sparkle:deltaFrom="3" length="6257662" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="977808" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="rQg6evg8m8vV39YDOQWw4HeCN1t7YImRcjePebPEQm57/F2MmjooA1OhiQgCS613cZcOcH/bGwIIosWdNC+NAA=="/>
+                <enclosure url="https://github.com/martino-vigiani/dictari/releases/download/updates/Dictari34-2.delta" sparkle:deltaFrom="2" length="6244018" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="977808" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="y+Qy2lBvM2mMCbfp4/MPBWIowc1vmyPkVZWGNIwpAqw+lMa4+DSuzI4Jx+MTaKi6qaAV/xaD5+M0kgvzr9TvAA=="/>
+            </sparkle:deltas>
+        </item>
+        <item>
             <title>1.2.1</title>
             <pubDate>Wed, 30 Dec 2026 17:09:19 +0100</pubDate>
             <sparkle:version>33</sparkle:version>
