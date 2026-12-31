@@ -135,7 +135,8 @@ struct LocalServerClient: Sendable {
 
     /// Dictari pastes this into whatever is in front. A line break would run a command in a
     /// terminal or send a chat message, and no speech model needs one: control characters and
-    /// line separators become spaces.
+    /// line separators become spaces. Spoken punctuation, when the user turned it on, still makes a
+    /// line break out of the words for one (docs/THREAT_MODEL.md).
     static func plainText(_ text: String) -> String {
         text.unicodeScalars.split(whereSeparator: { $0 == " " || isControl($0) })
             .map { String($0) }.joined(separator: " ")
