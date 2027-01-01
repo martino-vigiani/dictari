@@ -339,6 +339,9 @@ enum SettingsSearchCatalog {
         add("models.large-v3-turbo", "Maximum coverage", .models, card: "Transcription Model",
             "Whisper Large v3 Turbo · only for languages outside Europe · much slower",
             .init("whisper large, turbo, massima copertura, più lingue, lento, modello, altre lingue, lingue extraeuropee", comment: "Hidden search synonyms, comma-separated (text before ; ranks higher). Use words people type in your language."))
+        add("localServer.card", "Local server", .models, card: "Advanced",
+            "Use a model of your own, through a program running on this Mac.",
+            .init("server locale, modello personale, modello mio, openai, api, endpoint, indirizzo, localhost, porta; own model, custom model, local model, chiave, key, port, ollama, tinyasr", comment: "Hidden search synonyms, comma-separated (text before ; ranks higher). Use words people type in your language."))
 
         // MARK: AI Agents
         section(.agents, "Let connected AI agents search selected Dictari data.",

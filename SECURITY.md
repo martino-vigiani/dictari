@@ -22,6 +22,8 @@ useful:
 - **Local MCP server.** An optional server on `127.0.0.1` that lets AI agents read transcripts,
   statistics, media and vocabulary. It is off by default and every request needs a bearer token.
   Token handling, host and origin checks, and the access switches are all in scope.
+- **Local transcription server.** An optional program of the user's own on `127.0.0.1` or `::1`
+  that receives the audio. Any way to make Dictari send audio to another address is in scope.
 - **Sparkle updates.** Update feed, signature checks and the install path.
 - **Model downloads.** Integrity of downloaded model files.
 - **Local data.** History, recordings and vocabulary under

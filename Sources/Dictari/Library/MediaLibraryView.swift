@@ -81,7 +81,9 @@ struct MediaLibraryView: View {
 
     var body: some View {
         SettingsScrollPane(title: "Files & Meetings",
-                           subtitle: "Transcribe a call or a recording. Everything stays on this Mac.") {
+                           subtitle: app.settings.data.usesLocalServer
+                               ? "Transcribe a call or a recording. Audio goes to your local server."
+                               : "Transcribe a call or a recording. Everything stays on this Mac.") {
             // One slot for "start something" and "something is running": the two states
             // cross-fade in place so the saved list below doesn't jump twice.
             ZStack(alignment: .topLeading) {
@@ -314,7 +316,11 @@ struct MediaLibraryView: View {
             SettingsCardDivider()
             HStack(spacing: 16) {
                 Label("Up to 4 hours per file", systemImage: "clock")
-                Label("Processed on this Mac", systemImage: "lock")
+                if app.settings.data.usesLocalServer {
+                    Label("Processed by your local server", systemImage: "server.rack")
+                } else {
+                    Label("Processed on this Mac", systemImage: "lock")
+                }
                 Spacer(minLength: 0)
             }
             .labelStyle(MediaHintLabelStyle())

@@ -16,6 +16,7 @@ What Dictari protects, from whom, and which trade-offs are deliberate. To report
 | Update feed | network, the feed's host | HTTPS feed, archives signed with an EdDSA key whose public half is in `Info.plist`, notarized Developer ID builds |
 | Model files | Hugging Face and its CDN | `ModelIntegrityManifest.json` pins a revision and the size and SHA-256 of every file; unlisted Core ML bundles and symbolic links are refused before anything is loaded |
 | Local MCP server | every other process on the Mac, web pages | off by default; no socket is open until the user enables access; bound to `127.0.0.1`; bearer token on every route, `/health` included; requests with an `Origin` or a foreign `Host` are refused; each data type has its own switch, read again on every call from both the running app and the saved settings; at most 16 connections, each closed after 10 s without a complete request |
+| The user's own transcription server | the program listening at that address, whoever wrote it | off until the user sets it up; only `127.0.0.1` and `::1`, as literal addresses that are never looked up, and only over `http`; the address is checked again every time the settings are read; redirects are refused and system proxies ignored, so Dictari sends the audio nowhere else; time limit on the whole exchange, 1 MB limit on the answer; control characters and line breaks are removed from the text it sends (see below for spoken punctuation); the optional key is in the Keychain, tied to one address and port |
 | Agent proposals | the connected agent | agents can only *propose* vocabulary changes; nothing is applied until the user approves it, and the approval shows the entry that will really change, not the word the agent wrote |
 | Text delivery | the app in front | password fields and secure input never receive synthetic input; if the front app changes before delivery, the text goes to the pill instead |
 | Imported files | whoever made them | vocabulary and settings packages are bounded in size and entry count and rejected whole when malformed |
@@ -41,6 +42,14 @@ Dictari does not see the keyboard. The shortcut is a registered hot key, and Liv
 - **What an agent reads leaves Dictari's control.** With access on, transcripts go to whichever
   AI provider that agent uses. The switch is the user's decision, and the server says so in
   `get_capabilities`.
+- **What a local server does with the audio is out of Dictari's control.** It can store it or send
+  it on. Dictari also cannot tell which program answers: if the chosen one is not running, another
+  process on the Mac could listen on its port and receive the next recording. Choosing the server is
+  the user's decision, and the settings card says so before it is turned on.
+- **With spoken punctuation on, a local server can cause a line break** by writing the words for one
+  ("new line"), as any engine does when the user says them. In a terminal that runs the line. Both
+  settings are off by default, and turning spoken punctuation off for these servers would take the
+  feature away from people who use their own model.
 - **The app is not sandboxed.** Before it pastes, it asks other apps through Accessibility what has
   focus, and the sandbox does not allow that.
 - **Pasting goes through the general pasteboard**, so other software watching the clipboard can
@@ -62,7 +71,8 @@ Dictari does not see the keyboard. The shortcut is a registered hot key, and Liv
 None are in the repository. The Sparkle private key, the Developer ID certificate and the
 notarization credentials are in the maintainer's login Keychain (see `scripts/appcast.md`).
 `Local.xcconfig`, which names a signing identity, is ignored by git. The MCP token is created on
-each Mac at `~/Library/Application Support/Dictari/mcp-token`.
+each Mac at `~/Library/Application Support/Dictari/mcp-token`. The key of a local transcription
+server, when it needs one, is in the user's login Keychain; `settings.json` only records that there is one.
 
 ## Rules for changes
 

@@ -30,7 +30,8 @@ language, and many of them cannot send audio to a cloud service.
 ## What it does not do, on purpose
 
 - **No cloud.** No remote transcription, no account, no telemetry. The network is used for model
-  downloads and update checks only. The clean-up feature uses Apple's on-device model.
+  downloads and update checks only. The clean-up feature uses Apple's on-device model. A server of
+  the user's own is accepted only at a loopback address of the same Mac (see the next exception).
 - **Nothing to buy.** MIT licensed, no tiers, no trial, no locked features.
 - **No keyboard monitoring.** Shortcuts are registered with the system. The cost is accepted: no
   shortcut made of a bare modifier key, and no reacting to keys typed during a dictation beyond
@@ -41,9 +42,14 @@ language, and many of them cannot send audio to a cloud service.
 - **No silent rewriting.** Dictated text is delivered as spoken unless the user turned on a rule
   for that app or used the correction shortcut. The original always stays in History.
 - **No long model menu.** A few models, ordered by recommendation, each with a one-line reason.
+  The one exception is **Local server**, under Advanced and outside that list: people who already run
+  a model of their own can have Dictari send the audio to it, through the request format most
+  speech servers share. Dictari does not load other people's model files, because it could not
+  verify them. The card says that nobody checked the model's quality or what the program does with
+  the audio.
 
 New behaviour that types, listens, connects or rewrites starts switched off: Live Typing, spoken
-punctuation, writing rules and the MCP server are all opt-in.
+punctuation, writing rules, the local server and the MCP server are all opt-in.
 
 ## How to decide between two options
 
@@ -55,4 +61,5 @@ punctuation, writing rules and the MCP server are all opt-in.
   into seven languages and testing.
 - Automatic or suggested? Suggested, whenever a wrong guess would change the user's words.
 - Another engine or model? Only with a measurement on the languages people dictate in, not from a
-  published benchmark. `Tests/ASRQualityBenchmarkTests.swift` exists for that.
+  published benchmark. `Tests/ASRQualityBenchmarkTests.swift` exists for that. This holds for what
+  Dictari recommends; a model behind the user's own local server is their choice and is not measured.

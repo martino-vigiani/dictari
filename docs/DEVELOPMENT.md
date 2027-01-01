@@ -8,7 +8,8 @@ short version.
 
 Dictari is a local-first macOS menu-bar dictation app (macOS 26+, Apple Silicon, Swift 6 with
 `SWIFT_STRICT_CONCURRENCY: complete`). Hotkey → microphone capture → on-device transcription →
-text injected into the frontmost app. No network except model downloads and update checks.
+text injected into the frontmost app. No network except model downloads and update checks, plus
+loopback requests to the user's own transcription server if they set one up.
 
 - [`PRODUCT.md`](PRODUCT.md): what Dictari is for, what it leaves out, how to choose between options.
 - [`THREAT_MODEL.md`](THREAT_MODEL.md): trust boundaries and accepted trade-offs. Read it before
@@ -143,9 +144,12 @@ Components:
   so nothing holds the input between dictations. It also waits for the microphone permission, because
   reading the input node without it shows the system prompt and blocks the main thread.
 - `Core/TranscriptionEngine` — the backend protocol (`warmUp` / `transcribe` / `currentModelName`).
-  Three implementations, chosen per `ModelDescriptor.backend` by `AppCoordinator.makeEngine`:
+  Four implementations, chosen per `ModelDescriptor.backend` by `AppCoordinator.makeEngine`:
   `WhisperKitEngine` (CoreML/ANE), `ParakeetEngine` (FluidAudio, the default model) and `CohereEngine`
-  (FluidAudio, optional, no Russian or Ukrainian). Switching models
+  (FluidAudio, optional, no Russian or Ukrainian), and `LocalServerEngine`, which sends a WAV to the
+  user's own server on a loopback address (`Core/LocalServer.swift`). Its warm-up does not contact the
+  server, which may start after Dictari; a server that is down fails the dictation and keeps the
+  recording. Switching models
   builds a **new** engine instance; engines are never re-warmed in place — `WhisperKitEngine`'s
   `nonisolated(unsafe) pipe` is sound only because of that plus the coordinator's rule of never
   calling `transcribe` before `modelState == .ready`.

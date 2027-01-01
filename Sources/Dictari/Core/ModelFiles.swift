@@ -416,6 +416,8 @@ enum ModelFiles {
                 && isComplete(folder, files: manifestFiles[variant.manifestModelID])
         case .cohere:
             return isComplete(cohereDirectory, files: manifestFiles[cohereManifestModelID])
+        case .localServer:
+            return true // nothing to download
         }
     }
 
@@ -428,6 +430,8 @@ enum ModelFiles {
             return directorySize(parakeetDirectory(for: desc.parakeetVariant ?? .v3))
         case .cohere:
             return directorySize(cohereDirectory)
+        case .localServer:
+            return 0
         }
     }
 
@@ -440,6 +444,8 @@ enum ModelFiles {
             try? FileManager.default.removeItem(at: parakeetDirectory(for: desc.parakeetVariant ?? .v3))
         case .cohere:
             try? FileManager.default.removeItem(at: cohereDirectory)
+        case .localServer:
+            break
         }
     }
 
