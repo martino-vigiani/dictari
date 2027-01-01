@@ -1264,7 +1264,7 @@ struct ModelDescriptor: Identifiable, Equatable, Sendable {
                         displayName: String(localized: "Most accurate", comment: "Model name: the most accurate and slower alternative to the default model"),
                         whisperKitName: ModelFiles.cohereManifestModelID,
                         approxSizeMB: 454, speed: 4, accuracy: 5,
-                        note: String(localized: "Cohere Nano · fewest errors, even with English terms in other languages · slower, especially on long dictations · no Russian or Ukrainian",
+                        note: String(localized: "Cohere Nano · fewest errors, even with English terms in other languages · slower · no Russian or Ukrainian",
                                      comment: "Model note; keep the model name Cohere Nano"),
                         isDefault: false, backend: .cohere),
         ModelDescriptor(id: "base",

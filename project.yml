@@ -131,6 +131,7 @@ targets:
       - path: Sources/Dictari/Transcription/CohereEngine.swift
       - path: Sources/Dictari/Transcription/ChunkedStreamingSession.swift
       - path: Sources/Dictari/Transcription/BackgroundTranscriptionSession.swift
+      - path: Sources/Dictari/Transcription/WindowedTranscriptionSession.swift
       - path: Sources/Dictari/Vocabulary/VocabularyCorrector.swift
       - path: Sources/Dictari/Vocabulary/SoundClasses.swift
       - path: Sources/Dictari/Vocabulary/PhoneticSimilarity.swift

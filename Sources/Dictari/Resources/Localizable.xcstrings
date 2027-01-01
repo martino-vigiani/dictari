@@ -12319,49 +12319,49 @@
         }
       }
     },
-    "Cohere Nano · fewest errors, even with English terms in other languages · slower, especially on long dictations · no Russian or Ukrainian" : {
+    "Cohere Nano · fewest errors, even with English terms in other languages · slower · no Russian or Ukrainian" : {
       "comment" : "Model note; keep the model name Cohere Nano",
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Cohere Nano · die wenigsten Fehler, auch bei englischen Begriffen in anderen Sprachen · langsamer, vor allem bei langen Diktaten · kein Russisch oder Ukrainisch"
+            "value" : "Cohere Nano · die wenigsten Fehler, auch bei englischen Begriffen in anderen Sprachen · langsamer · kein Russisch oder Ukrainisch"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Cohere Nano · menos errores que ninguno, también con términos ingleses en otros idiomas · más lento, sobre todo en dictados largos · sin ruso ni ucraniano"
+            "value" : "Cohere Nano · menos errores que ninguno, también con términos ingleses en otros idiomas · más lento · sin ruso ni ucraniano"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Cohere Nano · le moins d’erreurs, même avec des termes anglais dans d’autres langues · plus lent, surtout pour les longues dictées · ni russe ni ukrainien"
+            "value" : "Cohere Nano · le moins d’erreurs, même avec des termes anglais dans d’autres langues · plus lent · ni russe ni ukrainien"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Cohere Nano · meno errori di tutti, anche con termini inglesi in altre lingue · più lento, soprattutto nelle dettature lunghe · niente russo né ucraino"
+            "value" : "Cohere Nano · meno errori di tutti, anche con termini inglesi in altre lingue · più lento · niente russo né ucraino"
           }
         },
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Cohere Nano · menos erros que todos, mesmo com termos em inglês em outros idiomas · mais lento, sobretudo em ditados longos · sem russo nem ucraniano"
+            "value" : "Cohere Nano · menos erros que todos, mesmo com termos em inglês em outros idiomas · mais lento · sem russo nem ucraniano"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Cohere Nano · меньше всего ошибок, даже с английскими терминами в речи на других языках · медленнее, особенно при длинной диктовке · без русского и украинского"
+            "value" : "Cohere Nano · меньше всего ошибок, даже с английскими терминами в речи на других языках · медленнее · без русского и украинского"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Cohere Nano · найменше помилок, навіть з англійськими термінами в мовленні іншими мовами · повільніша, особливо під час довгої диктовки · без російської та української"
+            "value" : "Cohere Nano · найменше помилок, навіть з англійськими термінами в мовленні іншими мовами · повільніша · без російської та української"
           }
         }
       }

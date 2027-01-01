@@ -331,7 +331,7 @@ enum SettingsSearchCatalog {
             "Parakeet Ultra · 25 European languages · slightly more accurate, larger download",
             .init("parakeet ultra, ultra, accurato, preciso, precisione, più preciso, qualità, accurate, modello, lingue europee", comment: "Hidden search synonyms, comma-separated (text before ; ranks higher). Use words people type in your language."))
         add("models.cohere-nano", "Most accurate", .models, card: "Transcription Model",
-            "Cohere Nano · fewest errors, even with English terms in other languages · slower, especially on long dictations · no Russian or Ukrainian",
+            "Cohere Nano · fewest errors, even with English terms in other languages · slower · no Russian or Ukrainian",
             .init("cohere, cohere nano, nano, transcribe, il più preciso, massima precisione, meno errori, qualità, most accurate, modello, termini inglesi", comment: "Hidden search synonyms, comma-separated (text before ; ranks higher). Use words people type in your language."))
         add("models.base", "Light", .models, card: "Transcription Model",
             "Whisper Base · smaller download, lower accuracy",

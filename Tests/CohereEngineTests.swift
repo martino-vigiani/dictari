@@ -103,6 +103,38 @@ final class CohereEngineTests: XCTestCase {
         XCTAssertEqual(ratio, 1, accuracy: 0.06, "words lost or written twice: \(text)")
     }
 
+    /// The windows decoded while speaking must give the text of a single pass, not a similar one.
+    func testDecodingWhileSpeakingChangesNothingButTheWait() async throws {
+        let engine = try await SharedCohere.shared.engine()
+        let sentences = [
+            "Buongiorno a tutti, oggi vorrei parlarvi del progetto che stiamo portando avanti.",
+            "Il treno per Bologna parte dal quinto binario e arriva poco dopo mezzogiorno.",
+            "Ho lasciato le chiavi della macchina sul tavolo della cucina, vicino alla finestra.",
+            "Il medico ha consigliato di camminare almeno mezz'ora al giorno e di bere più acqua.",
+        ]
+        let block = try sentences.flatMap { try AudioFixture.samples(text: $0, voice: "Alice") }
+        let samples = Array(repeating: block, count: 5).flatMap { $0 }
+        XCTAssertGreaterThan(samples.count, 70 * 16_000, "at least two full windows are needed")
+        let clock = ContinuousClock()
+
+        var whole = ""
+        let batch = try await clock.measure {
+            whole = try await engine.transcribe(samples: samples, language: "it")
+        }
+        let session = engine.makeBackgroundSession(language: "it", onFinished: {})
+        for start in stride(from: 0, to: samples.count, by: 1_600) {
+            session.append(Array(samples[start..<min(start + 1_600, samples.count)]), at: start)
+        }
+        // The recording was fed far faster than speech: give the worker the time it would have had.
+        try await Task.sleep(for: batch * 2)
+        var early = ""
+        let wait = try await clock.measure {
+            early = try await session.finishDetailed(samples: samples).text
+        }
+        XCTAssertEqual(early, whole)
+        XCTAssertLessThan(wait, batch * 0.7, "stop waited \(wait), a single pass takes \(batch)")
+    }
+
     /// Fast speech full of numbers fills the model's output before its 35 s window ends, and
     /// FluidAudio then drops the rest: without the second reading the last sentence is missing.
     func testDenseSpeechKeepsItsEnd() async throws {

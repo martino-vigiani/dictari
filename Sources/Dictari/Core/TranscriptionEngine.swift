@@ -27,6 +27,12 @@ protocol TranscriptionEngine: AnyObject, Sendable {
     /// separate from the legacy, repeatedly decoded live-preview experiment.
     var supportsBackgroundTranscription: Bool { get }
 
+    /// The session that does that background work for one recording. The default decodes phrase
+    /// by phrase, at the pauses. `onFinished` is called once, when the engine is free again.
+    func makeBackgroundSession(
+        language: String, onFinished: @escaping @Sendable () -> Void
+    ) -> any IncrementalTranscriptionSession
+
     /// The shortest capture this backend accepts, in 16 kHz samples; anything shorter is an error
     /// every time. Defaults to 0 (no minimum).
     var minimumSamples: Int { get }
@@ -57,6 +63,12 @@ extension TranscriptionEngine {
     }
 
     var supportsBackgroundTranscription: Bool { false }
+
+    func makeBackgroundSession(
+        language: String, onFinished: @escaping @Sendable () -> Void
+    ) -> any IncrementalTranscriptionSession {
+        BackgroundTranscriptionSession(engine: self, language: language, onFinished: onFinished)
+    }
     var minimumSamples: Int { 0 }
     func inferenceLimit(sampleCount: Int) -> Duration { .seconds(30) }
     var supportsStreaming: Bool { false }
